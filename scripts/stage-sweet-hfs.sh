@@ -82,6 +82,23 @@ if text.count(old) != 1:
 path.write_text(text.replace(old, '#if 1 /* SWEET: built-in HFS, not an iOS kext */\n'))
 PY
 
+# HFS registers its sysctls from __attribute__((constructor)) functions, which is
+# the kext model. Built into the kernel those constructors run in __TEXT,__init
+# before StartIOKitMatching(); with them present the boot stopped inside
+# PE_lockdown_iokit before bsd_init ever ran. Drop the attribute so the chain
+# stays empty -- HFS then exposes no tunables, which costs nothing here.
+python3 - "$target/core/hfs.h" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = 'static __attribute__((__constructor__)) void'
+if text.count(old) != 1:
+    raise SystemExit(f'HFS source changed: {path}')
+path.write_text(text.replace(old, 'static __attribute__((__unused__)) void'))
+PY
+
 # kext-config.h includes <TargetConditionals.h>; kernel builds are -nostdinc.
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cp "$sdk/usr/include/TargetConditionals.h" "$target/"
