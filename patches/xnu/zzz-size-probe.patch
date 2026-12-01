@@ -1,0 +1,34 @@
+diff --git a/bsd/conf/files b/bsd/conf/files
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -108,4 +108,5 @@
+ bsd/dev/memdev.c			standard
+ bsd/dev/sweet_ufs.c			standard
+ bsd/dev/mem.c				standard
++bsd/dev/sweet_pad.c			standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+diff --git a/bsd/dev/sweet_pad.c b/bsd/dev/sweet_pad.c
+new file mode 100644
+--- /dev/null
++++ b/bsd/dev/sweet_pad.c
+@@ -0,0 +1,20 @@
++/*
++ * Size probe for the HFS deadlock (experiment, not a feature).
++ *
++ * Linking Apple's HFS adds 0x58000 bytes of executable text: __TEXT_EXEC goes
++ * from 0x7e8000 to 0x840000 and the image top from 0x862e000 to 0x86ba000.
++ * With HFS linked the handset stops around PE_lockdown_iokit and never reaches
++ * bsd_init; the same tree without HFS boots to vfs_mountroot. Everything else
++ * in the two kernels matches -- same kext collection, same sections, no
++ * duplicate symbols, no added constructors -- so the remaining candidates are
++ * "the image got bigger" and "something HFS does". This adds the same amount of
++ * dead text and nothing else. If a build without HFS stops in the same place
++ * with this linked, the size is the trigger, not the filesystem.
++ *
++ * Delete this file and its conf/files line once the question is answered.
++ */
++__attribute__((used, noinline)) void
++sweet_pad(void)
++{
++	__asm__ volatile(".rept 90112\n\tnop\n\t.endr\n");
++}

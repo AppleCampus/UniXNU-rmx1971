@@ -11,3 +11,6 @@ zzz-sweet-hfs-rename-swap.patch
 # point, every kext start, and vfs_mountroot itself. kernel_debug_string_early feeds the
 # panel's history, which is the only console this board has.
 zzz-boot-probe.patch
+# Size probe (experiment, temporary): links the same amount of dead text that HFS
+# adds, to tell whether the extra image size or the filesystem itself stops the boot.
+zzz-size-probe.patch
