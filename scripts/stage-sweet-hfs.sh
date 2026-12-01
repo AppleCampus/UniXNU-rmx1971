@@ -66,6 +66,22 @@ text = text[:i] + '#if CONFIG_PROTECT\n' + text[i:j].rstrip('\n') + '\n#endif\n\
 path.write_text(text)
 PY
 
+# hfs_encodings.h hides the converter API on iOS (TARGET_OS_IPHONE), because an
+# iOS kext is not supposed to register encodings. This HFS is built into the
+# kernel and compiled for an iPhoneOS target, so the whole block would vanish
+# and hfs_encodings.c would fail on the undeclared hfs_to_unicode_func_t.
+python3 - "$target/hfs_encodings/hfs_encodings.h" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = '#if !TARGET_OS_IPHONE\n'
+if text.count(old) != 1:
+    raise SystemExit(f'HFS source changed: {path}')
+path.write_text(text.replace(old, '#if 1 /* SWEET: built-in HFS, not an iOS kext */\n'))
+PY
+
 # kext-config.h includes <TargetConditionals.h>; kernel builds are -nostdinc.
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cp "$sdk/usr/include/TargetConditionals.h" "$target/"
