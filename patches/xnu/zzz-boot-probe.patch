@@ -1,0 +1,32 @@
+diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -179,11 +179,15 @@
+ 
++extern "C" void kernel_debug_string_early(const char *message);
++
+ void
+ StartIOKitMatching(void)
+ {
+ 	SOCD_TRACE_XNU(START_IOKIT);
++	kernel_debug_string_early("iokit: matching enter");
+ 	assert(gRootNub != NULL);
+ 	bool ok = gRootNub->startIOServiceMatching();
++	kernel_debug_string_early(ok ? "iokit: matching done" : "iokit: matching failed");
+ 	if (__improbable(!ok)) {
+ 		panic("Failed to start IOService matching");
+ 	}
+ 
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -8356,6 +8356,9 @@
+ /*********************************************************************
+ *********************************************************************/
++extern "C" void kernel_debug_string_early(const char *message);
++
+ OSReturn
+ OSKext::start(bool startDependenciesFlag)
+ {
++	kernel_debug_string_early(getIdentifierCString());
+ 	OSReturn                            result = kOSReturnError;

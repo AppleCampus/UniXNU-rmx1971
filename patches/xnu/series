@@ -7,3 +7,7 @@ sweet-ufs-root.patch
 zzz-sweet-hfs.patch
 # RENAME_SWAP for HFS: Foundation's atomic writes use it and HFS has no VNOP for it.
 zzz-sweet-hfs-rename-swap.patch
+# Boot probes: the HFS build stops before bsd_init, so log the IOKit matching entry
+# point, every kext start, and vfs_mountroot itself. kernel_debug_string_early feeds the
+# panel's history, which is the only console this board has.
+zzz-boot-probe.patch

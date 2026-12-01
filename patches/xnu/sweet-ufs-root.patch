@@ -50,9 +50,32 @@ diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
 diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
 --- a/bsd/vfs/vfs_subr.c
 +++ b/bsd/vfs/vfs_subr.c
-@@ -1220,6 +1220,80 @@
+@@ -1220,6 +1220,103 @@
  	vnode_t bdevvp_rootvp;
  
++	/*
++	 * RMX1971 probe: this is the first line of vfs_mountroot, so reaching it proves
++	 * bsd_init ran and the IOKit matching above it returned. The filesystem list is
++	 * filled unconditionally here; the copy further down only runs when this code
++	 * owns rootdev, which rd=ufsroot0 makes false on this board.
++	 */
++	{
++		extern char native_vfs_names[] __attribute__((weak));
++		extern void boot_progress_stage(const char *text) __attribute__((weak));
++		struct vfstable *e;
++
++		if (boot_progress_stage != NULL) {
++			boot_progress_stage("vfs_mountroot enter");
++		}
++		if (&native_vfs_names[0]) {
++			native_vfs_names[0] = 0;
++			for (e = vfsconf; e; e = e->vfc_next) {
++				strlcat(native_vfs_names, e->vfc_name, 56);
++				strlcat(native_vfs_names, " ", 56);
++			}
++		}
++	}
++
 +#if SWEET_HFS
 +	/*
 +	 * SWEET HFS: register the built-in HFS before the walk below looks for a
