@@ -96,14 +96,12 @@ diff --git a/bsd/sweet_hfs/sweet_hfs_compat.h b/bsd/sweet_hfs/sweet_hfs_compat.h
 new file mode 100644
 --- /dev/null
 +++ b/bsd/sweet_hfs/sweet_hfs_compat.h
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,26 @@
 +/*
 + * Compile Apple's HFS kext sources inside SWEET the way the kext is built:
 + * with the kext (KPI) view of the kernel headers. The kernel's -DCONFIG_*
 + * options are not visible to a kext build, so they are hidden first; then
-+ * HFS's own kext-config.h decides the feature set, and this file clears what
-+ * that header forces on for a kext on a real device. SWEET has no
-+ * AppleKeyStore, no quota and no named streams.
++ * HFS's own kext-config.h decides the feature set.
 + */
 +#ifndef SWEET_HFS_COMPAT_H
 +#define SWEET_HFS_COMPAT_H
@@ -111,21 +109,17 @@ new file mode 100644
 +#undef XNU_KERNEL_PRIVATE
 +#include "core/kext-config.h"
 +/*
-+ * kext-config.h assumes a kext on a real device (TARGET_OS_IPHONE) and Apple's
-+ * full userspace. This is neither: TargetConditionals.h is the macOS one and
-+ * the built-in filesystem cannot use AppleKeyStore, quota or named streams.
-+ * Clear everything it forced on so only the plain HFS core is compiled.
++ * kext-config.h is written for a kext on a real device and Apple's full
++ * userspace. Two things it enables do not exist here:
++ *   CONFIG_PROTECT  needs AppleKeyStore, which is not built;
++ *   QUOTA           needs vfs_quota.c, which this configuration does not compile.
++ * Everything else it turns on -- compression (bsd/kern/decmpfs.c is standard),
++ * named streams and searchfs (both global options in MASTER), and directory
++ * hard links -- is present and hfs-650 calls into it from paths that are not
++ * wrapped in #if, so those must stay enabled.
 + */
 +#undef CONFIG_PROTECT
-+#undef CONFIG_SEARCHFS
-+#undef CONFIG_HFS_DIRLINK
-+#undef CONFIG_SECLUDED_RENAME
-+#undef CONFIG_MACF
-+#undef CONFIG_HFS_RBTREE
 +#undef QUOTA
-+#undef NAMEDSTREAMS
-+#undef FIFO
-+#undef HFS_COMPRESSION
 +/* Built in, not a loadable kext (see sweet_hfs_iokit.c). */
 +#define OSKextGetCurrentLoadTag sweet_hfs_current_load_tag
 +#endif
