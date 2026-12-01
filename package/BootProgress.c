@@ -715,6 +715,14 @@ void boot_progress_stage(const char *text) {
   if (!started && !state.frozen) draw(now);
   release();
 }
+// Same as boot_progress_stage, but repaints the panel before returning. The monitor thread only
+// redraws once a second, so a message written just before a hard lock would sit in memory and never
+// reach the screen. The boot probes under PE_lockdown_iokit use this one, so the last message the
+// kernel managed to write is the last thing on the panel.
+void boot_progress_stage_now(const char *text) {
+  boot_progress_stage(text);
+  boot_progress_refresh_now();
+}
 void boot_progress_process_stage(int pid,const char *name,const char *text) {
   if(!enabled || !take())return;
   char stamped[BP_COLS];unsigned now=seconds();

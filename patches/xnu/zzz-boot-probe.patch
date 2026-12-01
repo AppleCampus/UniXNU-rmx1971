@@ -1,18 +1,57 @@
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -376,6 +376,20 @@
+ }
+ 
++extern void boot_progress_stage_now(const char *text) __attribute__((weak));
++extern void kernel_debug_string_early(const char *message);
++
++static void
++sweet_probe(const char *text)
++{
++	if (boot_progress_stage_now) {
++		boot_progress_stage_now(text);
++	} else {
++		kernel_debug_string_early(text);
++	}
++}
++
+ void
+ PE_lockdown_iokit(void)
+ {
++	sweet_probe("iokit: lockdown enter");
+ 	/*
+@@ -393,2 +393,3 @@
+ 	zalloc_iokit_lockdown();
++	sweet_probe("iokit: zalloc done");
+ 	StartIOKitMatching();
 diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
 --- a/iokit/Kernel/IOStartIOKit.cpp
 +++ b/iokit/Kernel/IOStartIOKit.cpp
-@@ -179,11 +179,15 @@
+@@ -179,11 +179,26 @@
  
-+extern "C" void kernel_debug_string_early(const char *message);
++extern void boot_progress_stage_now(const char *text) __attribute__((weak));
++extern void kernel_debug_string_early(const char *message);
++
++static void
++sweet_probe(const char *text)
++{
++	if (boot_progress_stage_now) {
++		boot_progress_stage_now(text);
++	} else {
++		kernel_debug_string_early(text);
++	}
++}
 +
  void
  StartIOKitMatching(void)
  {
++	sweet_probe("iokit: matching enter");
  	SOCD_TRACE_XNU(START_IOKIT);
-+	kernel_debug_string_early("iokit: matching enter");
  	assert(gRootNub != NULL);
  	bool ok = gRootNub->startIOServiceMatching();
-+	kernel_debug_string_early(ok ? "iokit: matching done" : "iokit: matching failed");
++	sweet_probe(ok ? "iokit: matching done" : "iokit: matching failed");
  	if (__improbable(!ok)) {
  		panic("Failed to start IOService matching");
  	}
@@ -20,13 +59,15 @@ diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
 diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
 --- a/libkern/c++/OSKext.cpp
 +++ b/libkern/c++/OSKext.cpp
-@@ -8356,6 +8356,9 @@
+@@ -8356,6 +8356,11 @@
  /*********************************************************************
  *********************************************************************/
-+extern "C" void kernel_debug_string_early(const char *message);
++extern "C" void boot_progress_stage_now(const char *text) __attribute__((weak));
 +
  OSReturn
  OSKext::start(bool startDependenciesFlag)
  {
-+	kernel_debug_string_early(getIdentifierCString());
++	if (boot_progress_stage_now) {
++		boot_progress_stage_now(getIdentifierCString());
++	}
  	OSReturn                            result = kOSReturnError;
