@@ -201,6 +201,24 @@ diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
  		}
  
  		mp = vfs_rootmountalloc_internal(vfsp, "root_device");
+@@ -1261,7 +1261,17 @@
+ 		if (vfsp->vfc_mountroot) {
+ 			error = (*vfsp->vfc_mountroot)(mp, rootvp, ctx);
+ 		} else {
+ 			error = VFS_MOUNT(mp, rootvp, 0, ctx);
+ 		}
+ 
++		{
++			extern void boot_progress_stage_now(const char *text) __attribute__((weak));
++
++			if (boot_progress_stage_now) {
++				char fsline[64];
++
++				snprintf(fsline, sizeof(fsline), "fs %s -> %d", vfsp->vfc_name, error);
++				boot_progress_stage_now(fsline);
++			}
++		}
+ 		if (!error) {
 diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 new file mode 100644
 --- /dev/null

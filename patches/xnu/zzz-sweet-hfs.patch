@@ -127,7 +127,7 @@ diff --git a/bsd/sweet_hfs/sweet_hfs_iokit.c b/bsd/sweet_hfs/sweet_hfs_iokit.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/sweet_hfs/sweet_hfs_iokit.c
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,139 @@
 +/*
 + * Built-in replacement for HFS's IOKit glue (core/hfs_iokit.cpp and
 + * hfs_encodings/hfs_encodings_kext.cpp) on SWEET.
@@ -211,6 +211,13 @@ new file mode 100644
 +	int ret = vfs_fsadd(&vfe, &sweet_hfs_vfs_handle);
 +	if (ret) {
 +		panic("SWEET HFS: vfs_fsadd failed: %d", ret);
++	}
++	{
++		extern void boot_progress_stage_now(const char *text) __attribute__((weak));
++
++		if (boot_progress_stage_now) {
++			boot_progress_stage_now("SWEET HFS: added");
++		}
 +	}
 +
 +	hfs_init_zones();
