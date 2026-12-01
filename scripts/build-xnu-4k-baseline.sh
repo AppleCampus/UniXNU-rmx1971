@@ -53,6 +53,12 @@ done
 fi
 export XNU_AVAILABILITY_PL=$ROOT/.cache/fakeroot/usr/local/libexec/availability.pl
 python3 scripts/prepare-xnu-source.py
+# Apple's HFS is not in this repository: the patch series only adds the conf/files
+# entries, so the sources have to be staged into the work tree before the build
+# reads it. XNU_SWEET_HFS comes from CONFIG_XNU_SWEET_HFS in the board config.
+case "${XNU_SWEET_HFS:-0}" in
+  1|y|Y) XNU_WORK=.cache/xnu-work bash "$ROOT/scripts/stage-sweet-hfs.sh" ;;
+esac
 # A Linux host builds with upstream clang and GNU tools (scripts/linux): rewrite the few sources that assume
 # Apple's, and pass xnu's make what a Mac provides itself (host compiler, mig, memory and CPU counts).
 XNU_HOST_MAKE_ARGS=()

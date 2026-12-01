@@ -141,22 +141,23 @@ kernel_args = [
   # driver instead of waiting for an IOMedia to appear; ufsroot= names the GPT partition
   # it should expose (userdata, LUN0 entry 14 at LBA 0x198900 on this unit).
   #
-  # userdata still holds Android's filesystem, so the mount itself will fail and the kernel
-  # will retry -- that is the expected outcome of this step, and it costs nothing because
-  # the driver refuses writes. What matters is what happens first: the host handover, the
-  # partition geometry, and whether APFS gets far enough to issue a read. Once it does, the
-  # block counts in the panel's UFS row leave zero, which is the proof that the chain from
-  # UFS through the block device layer into a filesystem is complete and only the volume
-  # contents are missing.
+  # userdata on this unit was last written by ios-sweet as a case-sensitive HFS+ volume,
+  # so a built-in HFS+ can mount it as-is; a unit that never ran ios-sweet has no HFS+
+  # there and the mount fails harmlessly (the driver refuses writes). Either way the
+  # first evidence is the same: the host handover, the partition geometry, and whether
+  # the panel's UFS row starts counting blocks. A non-zero count with a failed mount is
+  # the proof that the chain from UFS through the block device into a filesystem works
+  # and only the volume contents are wrong.
   "rd=ufsroot0",
   "ufsroot=userdata",
-  # APFS is not compiled into this kernel: conf/files carries no filesystem at all, so
-  # vfsconf is empty and vfs_mountroot's walk tries nothing and returns ENODEV -- which
-  # is where "cannot mount root, errno = 19" came from, not from the contents of the
-  # partition. UniXNU loads it as a kext from the prelinked kernel
-  # (OSKextLoadKextWithIdentifier at the end of the offline-component probes), and that
-  # call is gated on this argument. Only a DEVELOPMENT build contains the probe; this
-  # board's kernel is one, because it links the display probe's kit.
+  # APFS is in the kernel (the prelinked kext is in the component list), but it only
+  # mounts from an IOKit IOMedia, and this board's root disk is a plain BSD device
+  # (bsd/dev/sweet_ufs.c registers a bdevsw, not a storage nub). APFS therefore never
+  # claims the device: vfs_mountroot walks vfsconf and issues no read. The root is HFS+
+  # instead -- Apple's open-source HFS is built in (options SWEET_HFS, staged by
+  # scripts/stage-sweet-hfs.sh) and registers itself from vfs_mountroot. This argument
+  # is kept only so the offline-component probe still reports whether the APFS kext
+  # starts; it is not what mounts the root.
   "offline-apfs-load=1",
   # Printed in the panel's title bar ("[ufsb1] UniXNU boot diagnostics ..."), so a
   # photograph identifies which image is running. Cheap, and it settles "did this

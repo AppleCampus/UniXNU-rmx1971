@@ -50,9 +50,26 @@ diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
 diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
 --- a/bsd/vfs/vfs_subr.c
 +++ b/bsd/vfs/vfs_subr.c
-@@ -1220,6 +1220,63 @@
+@@ -1220,6 +1220,80 @@
  	vnode_t bdevvp_rootvp;
  
++#if SWEET_HFS
++	/*
++	 * SWEET HFS: register the built-in HFS before the walk below looks for a
++	 * filesystem. vfsinit() has already run, so vfs_fsadd is legal here; this
++	 * is the point the kext's start() would have registered it.
++	 */
++	{
++		extern void sweet_hfs_register(void);
++		static int sweet_hfs_done;
++
++		if (!sweet_hfs_done) {
++			sweet_hfs_done = 1;
++			sweet_hfs_register();
++		}
++	}
++#endif
++
  	/*
 +	 * RMX1971: make rootdev point at the internal UFS before anything tries to use it.
 +	 *

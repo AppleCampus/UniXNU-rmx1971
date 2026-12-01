@@ -33,6 +33,13 @@ CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
 # (offline-component-load-probes.patch); the dormant stub archive of
 # scripts/build-rmx1971-probes.py keeps the link closed (package/LegacyDisplayProbe.cpp).
 CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/rmx1971-probes/libRmx1971Probes.a"
+# Root filesystem. bsd/dev/sweet_ufs.c exposes userdata as a plain BSD disk, and
+# APFS only mounts from an IOKit IOMedia, so the root must be HFS+ until the UFS
+# transport is wrapped in one. Apple's open-source HFS is staged into the XNU tree
+# by scripts/stage-sweet-hfs.sh and registered from vfs_mountroot; without it the
+# kernel carries no filesystem and vfs_mountroot walks an empty vfsconf, which is
+# what "vfsconf attempts four, reads zero blocks" looked like on the panel.
+CONFIG_XNU_SWEET_HFS=y
 CONFIG_XNU_NATIVE_UFS=n
 CONFIG_XNU_NATIVE_AES=n
 CONFIG_XNU_NATIVE_VIRTIO_BLOCK=n

@@ -1,2 +1,9 @@
-# Root device on the internal UFS. Applied to every build of this board:/n# without it XNU reaches bsd_init and then idles forever waiting for a root device.
+# Root device on the internal UFS: without it XNU reaches bsd_init and then idles
+# forever waiting for a root device.
 sweet-ufs-root.patch
+# Built-in HFS+ root filesystem. The UFS driver exposes a plain BSD disk, which is
+# all HFS+ needs (APFS would need an IOKit IOMedia); the sources are staged by
+# scripts/stage-sweet-hfs.sh before the series is applied.
+zzz-sweet-hfs.patch
+# RENAME_SWAP for HFS: Foundation's atomic writes use it and HFS has no VNOP for it.
+zzz-sweet-hfs-rename-swap.patch
