@@ -18,8 +18,6 @@ zzz-size-probe.patch
 # one line per step of the successful-root branch, plus the secure-root query,
 # so the last message on the panel names the step that never returned.
 zzz-root-after-mount.patch
-# Every probe above passed, including IOSecureBSDRoot, and the panel's last PC
-# sample is inside the frame drawing code. These four probes in bsd_init record
-# without drawing, so the world right after the secure-root query is visible
-# even if the frame before it never finishes.
-zzz-bsdinit-probe.patch
+# zzz-bsdinit-probe.patch is kept in the tree but not applied: adding it broke the
+# bootstrap pass (LDFILELIST osfmk, then no link.filelist). The same question is
+# answered from vfs_subr.c instead, see the record-vs-draw pair there.
