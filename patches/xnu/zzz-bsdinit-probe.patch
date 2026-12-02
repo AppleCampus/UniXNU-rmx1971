@@ -1,0 +1,53 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -909,15 +909,49 @@
+ 	}
+ 
+ 	IOSecureBSDRoot(rootdevice);
++	/*
++	 * RMX1971: boot_progress_stage records without drawing (boot has already
++	 * started, so the monitor thread owns the panel), so these lines do not
++	 * enter the framebuffer path the previous probe was last seen drawing.
++	 */
++	{
++		extern void boot_progress_stage(const char *text) __attribute__((weak));
++
++		if (boot_progress_stage) {
++			boot_progress_stage("b: secure ret");
++		}
++	}
+ 
+ 	mountlist.tqh_first->mnt_flag |= MNT_ROOTFS;
++	{
++		extern void boot_progress_stage(const char *text) __attribute__((weak));
++
++		if (boot_progress_stage) {
++			boot_progress_stage("b: rootfs flag");
++		}
++	}
+ 
+ 	bsd_init_kprintf("calling VFS_ROOT\n");
++	{
++		extern void boot_progress_stage(const char *text) __attribute__((weak));
++
++		if (boot_progress_stage) {
++			boot_progress_stage("b: VFS_ROOT call");
++		}
++	}
++	/* Get the vnode for '/'.  Set fdp->fd_fd.fd_cdir to reference it. */
+ 	/* Get the vnode for '/'.  Set fdp->fd_fd.fd_cdir to reference it. */
+ 	if (VFS_ROOT(mountlist.tqh_first, &init_rootvnode, vfs_context_kernel())) {
+ 		panic("bsd_init: cannot find root vnode: %s", PE_boot_args());
+ 	}
+ 	(void)vnode_ref(init_rootvnode);
++	{
++		extern void boot_progress_stage(const char *text) __attribute__((weak));
++
++		if (boot_progress_stage) {
++			boot_progress_stage("b: root vnode ok");
++		}
++	}
+ 	(void)vnode_put(init_rootvnode);
+ 
+ 	lck_rw_lock_exclusive(&rootvnode_rw_lock);
