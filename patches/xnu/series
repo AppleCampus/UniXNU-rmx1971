@@ -25,3 +25,7 @@ zzz-root-after-mount.patch
 # The poller comes from the ios-sweet port, where it was verified on the same
 # hardware; edges go to the panel history so a press is visible on a photo.
 zzz-sweet-keys.patch
+# USB console: the CDC-ECM gadget that was written for ios-sweet, plus the
+# console ring it drains. Until this exists the only output is the panel, and
+# nothing the kernel prints after userland starts ever reaches it.
+zzz-sweet-usb.patch

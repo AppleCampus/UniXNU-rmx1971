@@ -27,10 +27,11 @@ volatile u32 rmx1971_usb_dsts;
 volatile u32 rmx1971_usb_clk;
 volatile u32 rmx1971_usb_pll;
 
-void rmx1971_usb_log_char(char c)
-{
-	(void)c;
-}
+/*
+ * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c
+ * appends every console character to a ring that the CDC-ECM gadget in
+ * bsd/dev/sweet_usb.c drains over UDP, so defining it here as well would collide.
+ */
 
 void rmx1971_usb_poll(void)
 {
