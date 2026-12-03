@@ -21,3 +21,7 @@ zzz-root-after-mount.patch
 # zzz-bsdinit-probe.patch is kept in the tree but not applied: adding it broke the
 # bootstrap pass (LDFILELIST osfmk, then no link.filelist). The same question is
 # answered from vfs_subr.c instead, see the record-vs-draw pair there.
+# Volume keys: on this board they are TLMM GPIOs 24 and 92, not PMIC inputs.
+# The poller comes from the ios-sweet port, where it was verified on the same
+# hardware; edges go to the panel history so a press is visible on a photo.
+zzz-sweet-keys.patch

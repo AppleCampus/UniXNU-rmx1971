@@ -1,0 +1,230 @@
+diff --git a/bsd/conf/files b/bsd/conf/files
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -107,6 +107,7 @@
+ 
+ bsd/dev/memdev.c			standard
+ bsd/dev/sweet_ufs.c			standard
++bsd/dev/sweet_keys.c			standard
+ bsd/dev/mem.c				standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+ bsd/dev/unix_startup.c			standard
+diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -1209,6 +1209,16 @@
+ int
+ vfs_mountroot(void)
+ {
++	/* RMX1971: the volume keys are TLMM GPIOs; start the poller once. */
++	{
++		extern void sweet_keys_init(void);
++		static int sweet_keys_done;
++
++		if (!sweet_keys_done) {
++			sweet_keys_done = 1;
++			sweet_keys_init();
++		}
++	}
+ #if CONFIG_MACF
+ 	struct vnode *vp;
+ #endif
+diff --git a/bsd/dev/sweet_keys.c b/bsd/dev/sweet_keys.c
+new file mode 100644
+--- /dev/null
+@@ -0,0 +1,195 @@
++/*
++ * TLMM volume keys for the Realme 5 Pro (RMX1971, "sweet", SDM712).
++ *
++ * The volume keys on this board are plain TLMM GPIOs, not PMIC keypad inputs.
++ * This is what the live FDT says, and what the ios-sweet port used:
++ *
++ *   gpio_keys {
++ *           vol_up   { gpios = <&tlmm 0x18 0x1>; };   // gpio 24, WEST tile
++ *           vol_down { gpios = <&tlmm 0x5c 0x1>; };   // gpio 92, SOUTH tile
++ *   };
++ *
++ * pinctrl-sdm670 puts gpio24 in the WEST tile and gpio92 in the SOUTH tile
++ * (NORTH/SOUTH/WEST = 0x500000/0x900000/0x100000, page = base + 0x1000 * id),
++ * so both keys need three register accesses and no PMIC, no SPMI, no rpmh vote.
++ * That is why this exists independently of the power key, which needs SPMI.
++ *
++ * Two things learned the hard way in ios-sweet:
++ *   - the DT says active high (<&tlmm 0x18 0x1>), but the hardware reads 1 at
++ *     rest and 0 while pressed (bias-disable, pulled up on the board): the keys
++ *     are ACTIVE LOW, so pressed = !level. Reporting the raw level left a
++ *     permanent "down" after every press.
++ *   - delay() here is about 1.14 us per unit, not milliseconds. Polling faster
++ *     than the switch settles turned one press into a burst of press/release
++ *     pairs. This version sleeps ~5 ms, needs ~25 ms of stability, then locks
++ *     out for 150 ms.
++ *
++ * Edges go out through boot_progress_stage() so they stay on the frame buffer,
++ * and through sweet_keys_events/sweet_keys_state for anything that wants to
++ * poll them. Boot arg sweetk2=0 disables the driver.
++ */
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <kern/clock.h>
++#include <kern/thread.h>
++#include <kern/sched_prim.h>
++#include <machine/machine_routines.h>
++#include <pexpert/pexpert.h>
++#include <libkern/libkern.h>
++
++extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
++extern uint64_t ml_get_timebase(void);
++
++/* Weak for the same reason as in sweet_ufs.c: the bootstrap pass of the XNU
++ * build links without the kit archives, and a strong reference would turn that
++ * expected link failure into a hard error. */
++extern void boot_progress_stage(const char *text) __attribute__((weak));
++
++#define K_TLMM_PA    0x03400000u
++#define K_TILE_WEST  0x00100000u        /* gpio 24 (volume up)   */
++#define K_TILE_SOUTH 0x00900000u        /* gpio 92 (volume down) */
++#define K_GPIO_UP    24u
++#define K_GPIO_DOWN  92u
++#define K_GPIO_IO    0x4u               /* io_reg: bit0 = level */
++#define K_GPIO_PAGE  0x1000u
++/* pinctrl-sdm670 config: func 0 (gpio), drive 2, bias-disable, input-enable */
++#define K_GPIO_CFG   0x80u
++
++#define K_POLL_MS    5                  /* sleep between samples */
++#define K_DEBOUNCE   5                  /* ~25 ms stable before an edge counts */
++#define K_LOCKOUT_MS 150
++
++volatile unsigned sweet_keys_events;    /* edges seen since boot */
++volatile int sweet_keys_state;          /* bit0 = vol up held, bit1 = vol down held */
++volatile int sweet_keys_ready;
++
++static struct {
++	vm_offset_t up, dn;
++	volatile int started;
++	int lock;                       /* wait channel */
++} k;
++
++static inline uint32_t
++k_rd(vm_offset_t base, unsigned off)
++{
++	return *(volatile uint32_t *)(base + off);
++}
++
++static inline void
++k_wr(vm_offset_t base, unsigned off, uint32_t val)
++{
++	*(volatile uint32_t *)(base + off) = val;
++}
++
++/* Board pulls the line up and the switch shorts it to ground: pressed reads 0. */
++static int
++k_pressed(vm_offset_t page)
++{
++	return (k_rd(page, K_GPIO_IO) & 1u) ? 0 : 1;
++}
++
++static void
++keys_report(int key, int down)
++{
++	char line[48];
++
++	sweet_keys_events++;
++	if (down) {
++		sweet_keys_state |= (key == 1) ? 1 : 2;
++	} else {
++		sweet_keys_state &= ~((key == 1) ? 1 : 2);
++	}
++	snprintf(line, sizeof(line), "key %s %s", key == 1 ? "vol_up" : "vol_down",
++	    down ? "down" : "up");
++	printf("SWEET KEY2: %s\n", line);
++	if (boot_progress_stage) {
++		boot_progress_stage(line);
++	}
++}
++
++static void
++keys_thread(void *arg, wait_result_t result)
++{
++	int up = k_pressed(k.up), dn = k_pressed(k.dn);
++	int cand_up = up, cand_dn = dn, n_up = 0, n_dn = 0;
++	uint64_t hold = 0;              /* no new edge before this timebase tick */
++
++	(void)arg;
++	(void)result;
++
++	sweet_keys_ready = 1;
++	{
++		char line[64];
++
++		snprintf(line, sizeof(line), "keys: tlmm %u/%u idle up=%d down=%d",
++		    K_GPIO_UP, K_GPIO_DOWN, up, dn);
++		if (boot_progress_stage) {
++			boot_progress_stage(line);
++		}
++	}
++
++	for (;;) {
++		int s_up = k_pressed(k.up);
++		int s_dn = k_pressed(k.dn);
++		uint64_t now = ml_get_timebase();
++		uint64_t lockout = (uint64_t)K_LOCKOUT_MS * 19200u;   /* 19.2 ticks/us */
++
++		if (s_up == cand_up) {
++			n_up = 0;
++		} else if (++n_up >= K_DEBOUNCE && now >= hold) {
++			cand_up = s_up;
++			n_up = 0;
++			if (cand_up != up) {
++				up = cand_up;
++				hold = now + lockout;
++				keys_report(1, up);
++			}
++		}
++		if (s_dn == cand_dn) {
++			n_dn = 0;
++		} else if (++n_dn >= K_DEBOUNCE && now >= hold) {
++			cand_dn = s_dn;
++			n_dn = 0;
++			if (cand_dn != dn) {
++				dn = cand_dn;
++				hold = now + lockout;
++				keys_report(2, dn);
++			}
++		}
++		/* sleep, do not spin: delay() is a busy wait on this part */
++		assert_wait_timeout((event_t)&k.lock, THREAD_INTERRUPTIBLE,
++		    K_POLL_MS, NSEC_PER_MSEC);
++		thread_block(THREAD_CONTINUE_NULL);
++	}
++}
++
++void
++sweet_keys_init(void)
++{
++	int enabled = 1;
++	thread_t thread;
++
++	if (k.started) {
++		return;
++	}
++	k.started = 1;
++	if (PE_parse_boot_argn("sweetk2", &enabled, sizeof(enabled)) && enabled == 0) {
++		printf("SWEET KEY2: disabled (sweetk2=0)\n");
++		return;
++	}
++	/* one 4 KiB page per pin; a bigger span does not map here */
++	k.up = ml_io_map(K_TLMM_PA + K_TILE_WEST + K_GPIO_UP * K_GPIO_PAGE, K_GPIO_PAGE);
++	k.dn = ml_io_map(K_TLMM_PA + K_TILE_SOUTH + K_GPIO_DOWN * K_GPIO_PAGE, K_GPIO_PAGE);
++	if (!k.up || !k.dn) {
++		printf("SWEET KEY2: mmio map failed (up=%p dn=%p)\n", (void *)k.up, (void *)k.dn);
++		return;
++	}
++	k_wr(k.up, 0, (k_rd(k.up, 0) & ~0x3ffu) | K_GPIO_CFG);
++	k_wr(k.dn, 0, (k_rd(k.dn, 0) & ~0x3ffu) | K_GPIO_CFG);
++	printf("SWEET KEY2: cfg up=%#x dn=%#x\n", k_rd(k.up, 0), k_rd(k.dn, 0));
++	if (kernel_thread_start(keys_thread, NULL, &thread) != KERN_SUCCESS) {
++		printf("SWEET KEY2: thread start failed\n");
++		return;
++	}
++	thread_deallocate(thread);
++}
