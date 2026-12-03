@@ -99,6 +99,30 @@ if text.count(old) != 1:
 path.write_text(text.replace(old, 'static __attribute__((__unused__)) void'))
 PY
 
+# XNU asks the root filesystem to authorise itself -- bsd_init calls
+# VNOP_IOCTL(rootvnode, FSIOC_KERNEL_ROOTAUTH) -- and panics with "rootvp not
+# authenticated after mounting" when the answer is not zero. hfs-650 has no such
+# command at all ("ROOTAUTH" appears zero times in the tree), so hfs_vnop_ioctl
+# falls through to ENOTTY and the boot dies a few milliseconds after VFS_ROOT.
+# This kernel boots an unsigned HFS+ volume as the root, so there is no seal to
+# verify: answer success, the same way the sealed-root check would.
+python3 - "$target/core/hfs_readwrite.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+marker = 'switch (ap->a_command) {'
+if text.count(marker) != 1:
+    raise SystemExit(f'HFS source changed: {path}')
+i = text.index(marker)
+j = text.index('\n', i) + 1
+inject = ('\n\tcase FSIOC_KERNEL_ROOTAUTH:\n'
+          '\t\t/* SWEET: the root is this unsigned HFS+ volume; nothing to verify. */\n'
+          '\t\treturn 0;\n')
+path.write_text(text[:j] + inject + text[j:])
+PY
+
 # kext-config.h includes <TargetConditionals.h>; kernel builds are -nostdinc.
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cp "$sdk/usr/include/TargetConditionals.h" "$target/"
