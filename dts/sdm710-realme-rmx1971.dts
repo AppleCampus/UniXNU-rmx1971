@@ -150,13 +150,28 @@
 		compatible = "gpio-keys";
 		autorepeat;
 
-		pinctrl-names = "default";
-		pinctrl-0 = <&vol_up_pin>;
-
+		/*
+		 * Both volume keys sit on the SoC's TLMM pins, not on the PMIC: this
+		 * handset's own FDT gives tlmm 24 for volume up and tlmm 92 for
+		 * volume down, both active low (the line reads 1 at rest and 0 while
+		 * pressed). The single PMIC-GPIO-7 binding this file inherited from
+		 * the Xiaomi 8 SE reference reads nothing here, and there was no
+		 * volume down at all.
+		 *
+		 * No pinctrl state on purpose: the ABL leaves both pins muxed as GPIO
+		 * inputs because it reads volume up itself, and a state the U-Boot
+		 * pinctrl driver cannot parse would fail the button probe.
+		 */
 		key-vol-up {
 			label = "Volume Up";
 			linux,code = <KEY_VOLUMEUP>;
-			gpios = <&pm660l_gpios 7 GPIO_ACTIVE_LOW>;
+			gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
+		};
+
+		key-vol-down {
+			label = "Volume Down";
+			linux,code = <KEY_VOLUMEDOWN>;
+			gpios = <&tlmm 92 GPIO_ACTIVE_LOW>;
 		};
 	};
 
