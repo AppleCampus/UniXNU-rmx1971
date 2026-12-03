@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,976 @@
+@@ -0,0 +1,1021 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -126,6 +126,13 @@ new file mode 100644
 +	return v;
 +}
 +
++static void
++usb_wr(vm_offset_t base, uint32_t off, uint32_t v)
++{
++	*(volatile uint32_t *)(base + off) = v;
++	__asm__ volatile ("dmb oshst" ::: "memory");
++}
++
 +void
 +sweet_usb_probe(void)
 +{
@@ -157,9 +164,47 @@ new file mode 100644
 +	/* DWC3 registers need the GDSC, the master clock and the config-NoC path. */
 +	clocks_on = (gdscr & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) && !(cbcr[3] & CBCR_CLK_OFF);
 +	if (!clocks_on) {
++		const unsigned nclk = sizeof(usb_cbcr) / sizeof(usb_cbcr[0]);
++		unsigned j, k;
++		char line[80];
++
 +		printf("SWEET USB: controller unpowered or unclocked; DWC3 not read\n");
-+		usb_stage(92, "usb: gated, DWC3 not read");
-+		return;
++		/* Who owns the block normally: the GDSC (bit 31 = powered) plus the
++		 * master and cfg-noc-axi branches (CBCR bit 31 = clock off). The ABL
++		 * turns them on for fastboot and `fastboot reboot` does not hand them
++		 * over, so take them here: clear the GDSC collapse bit, set CLK_ENABLE
++		 * (bit 0) on every branch that reports off, and poll for the status
++		 * bits instead of trusting the write. */
++		snprintf(line, sizeof(line), "usb: gated g=%d c0=%d c3=%d", 
++		    (gdscr & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
++		    (cbcr[3] & CBCR_CLK_OFF) ? 0 : 1);
++		usb_stage(92, line);
++		usb_wr(gcc, GCC_USB30_PRIM_GDSCR, gdscr & ~1u);
++		for (j = 0; j < 20 && !(usb_rd(gcc, GCC_USB30_PRIM_GDSCR) & (1u << 31)); j++) {
++			delay(1000);
++		}
++		for (j = 0; j < nclk; j++) {
++			if (!(cbcr[j] & CBCR_CLK_OFF)) {
++				continue;
++			}
++			usb_wr(gcc, usb_cbcr[j].off, cbcr[j] | 1u);
++			for (k = 0; k < 20 && (usb_rd(gcc, usb_cbcr[j].off) & CBCR_CLK_OFF); k++) {
++				delay(1000);
++			}
++		}
++		gdscr = usb_rd(gcc, GCC_USB30_PRIM_GDSCR);
++		for (j = 0; j < nclk; j++) {
++			cbcr[j] = usb_rd(gcc, usb_cbcr[j].off);
++		}
++		clocks_on = (gdscr & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) &&
++		    !(cbcr[3] & CBCR_CLK_OFF);
++		snprintf(line, sizeof(line), "usb: after power g=%d c0=%d c3=%d",
++		    (gdscr & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
++		    (cbcr[3] & CBCR_CLK_OFF) ? 0 : 1);
++		usb_stage(clocks_on ? 2 : 94, line);
++		if (!clocks_on) {
++			return;
++		}
 +	}
 +	vm_offset_t dwc = ml_io_map(DWC3_PA, DWC3_SIZE);
 +	if (dwc == 0) {
