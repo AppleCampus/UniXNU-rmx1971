@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1033 @@
+@@ -0,0 +1,1069 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -85,6 +85,16 @@ new file mode 100644
 + * names its own step instead of leaving "step=0" as the whole story. */
 +extern void boot_progress_stage(const char *text) __attribute__((weak));
 +extern volatile unsigned int rmx1971_usb_step;
++/* The panel's USB row prints these five. They started life as dead counters in
++ * Rmx1971Stubs.c; the gating question needs raw words, not a derived bool, so
++ * the row now carries GDSCR, CFG_GDSCR, master, cfg-NoC and mock-UTMI. */
++extern volatile unsigned int rmx1971_usb_gcc, rmx1971_usb_clk, rmx1971_usb_smmu,
++    rmx1971_usb_pll, rmx1971_usb_dwc;
++
++#define CBCR_MASTER             0x0f00c
++#define CBCR_MOCK_UTMI          0x0f014
++#define CBCR_CFG_NOC_AXI        0x0502c
++
 +
 +static void
 +usb_stage(unsigned step, const char *text)
@@ -105,13 +115,21 @@ new file mode 100644
 +	const char *name;
 +	uint32_t    off;
 +} usb_cbcr[] = {
-+	{ "master", 0x0f010 },
-+	{ "sleep", 0x0f014 },
-+	{ "utmi", 0x0f018 },
-+	{ "cfg-noc-axi", 0x0502c },
++	/* From gcc-sdm845.c, which also carries sdm670: usb30_prim_gdsc is 0xf004,
++	 * CFG_GDSCR 0xf008, and the three USB30 branches follow at 0xf00c (master),
++	 * 0xf010 (sleep) and 0xf014 (mock UTMI). phy_aux/phy_com_aux are 0xf04c and
++	 * 0xf050, the two AXI gates 0x502c and 0x8201c.
++	 *
++	 * The old table was one word high on the first three, so the master branch
++	 * was never enabled -- and 0xf018, which it wrote to thinking it was UTMI,
++	 * is the master RCG's CMD register. */
++	{ "master", CBCR_MASTER },
++	{ "sleep", 0x0f010 },
++	{ "utmi", CBCR_MOCK_UTMI },
++	{ "phy-aux", 0x0f04c },
++	{ "phy-com-aux", 0x0f050 },
++	{ "cfg-noc-axi", CBCR_CFG_NOC_AXI },
 +	{ "aggre-axi", 0x8201c },
-+	{ "ahb2phy", 0x6a004 },
-+	{ "clkref", 0x8c010 },
 +};
 +
 +#define DWC3_PA                 0x0a600000
@@ -132,6 +150,16 @@ new file mode 100644
 +{
 +	*(volatile uint32_t *)(base + off) = v;
 +	__asm__ volatile ("dmb oshst" ::: "memory");
++}
++
++static void
++usb_publish(vm_offset_t gcc)
++{
++	rmx1971_usb_gcc = usb_rd(gcc, GCC_USB30_PRIM_GDSCR);
++	rmx1971_usb_clk = usb_rd(gcc, GCC_USB30_PRIM_CFG_GDSCR);
++	rmx1971_usb_smmu = usb_rd(gcc, CBCR_MASTER);
++	rmx1971_usb_pll = usb_rd(gcc, CBCR_CFG_NOC_AXI);
++	rmx1971_usb_dwc = usb_rd(gcc, CBCR_MOCK_UTMI);
 +}
 +
 +void
@@ -169,7 +197,10 @@ new file mode 100644
 +		    (cbcr[i] & CBCR_CLK_OFF) ? "off" : "on");
 +	}
 +	/* DWC3 registers need the GDSC, the master clock and the config-NoC path. */
-+	clocks_on = (cfg & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) && !(cbcr[3] & CBCR_CLK_OFF);
++	clocks_on = (cfg & (1u << 31)) &&
++	    !(usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) &&
++	    !(usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF);
++	usb_publish(gcc);
 +	if (!clocks_on) {
 +		const unsigned nclk = sizeof(usb_cbcr) / sizeof(usb_cbcr[0]);
 +		unsigned j, k;
@@ -182,12 +213,13 @@ new file mode 100644
 +		 * over, so take them here: clear the GDSC collapse bit, set CLK_ENABLE
 +		 * (bit 0) on every branch that reports off, and poll for the status
 +		 * bits instead of trusting the write. */
-+		snprintf(line, sizeof(line), "usb: gated g=%d c0=%d c3=%d",
-+		    (cfg & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
-+		    (cbcr[3] & CBCR_CLK_OFF) ? 0 : 1);
++		snprintf(line, sizeof(line), "usb: gated g=%d m=%d x=%d",
++		    (cfg & (1u << 31)) ? 1 : 0,
++		    (usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) ? 0 : 1,
++		    (usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF) ? 0 : 1);
 +		usb_stage(92, line);
 +		usb_wr(gcc, GCC_USB30_PRIM_GDSCR, usb_rd(gcc, GCC_USB30_PRIM_GDSCR) & ~1u);
-+		for (j = 0; j < 50; j++) {
++		for (j = 0; j < 100; j++) {
 +			cfg = usb_rd(gcc, GCC_USB30_PRIM_CFG_GDSCR);
 +			if (cfg & ((1u << 31) | (1u << 16))) {
 +				break;
@@ -195,10 +227,11 @@ new file mode 100644
 +			delay(1000);
 +		}
 +		for (j = 0; j < nclk; j++) {
-+			if (!(cbcr[j] & CBCR_CLK_OFF)) {
++			uint32_t v = usb_rd(gcc, usb_cbcr[j].off);
++			if (!(v & CBCR_CLK_OFF)) {
 +				continue;
 +			}
-+			usb_wr(gcc, usb_cbcr[j].off, cbcr[j] | 1u);
++			usb_wr(gcc, usb_cbcr[j].off, v | 1u);
 +			for (k = 0; k < 20 && (usb_rd(gcc, usb_cbcr[j].off) & CBCR_CLK_OFF); k++) {
 +				delay(1000);
 +			}
@@ -208,11 +241,14 @@ new file mode 100644
 +		for (j = 0; j < nclk; j++) {
 +			cbcr[j] = usb_rd(gcc, usb_cbcr[j].off);
 +		}
-+		clocks_on = (cfg & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) &&
-+		    !(cbcr[3] & CBCR_CLK_OFF);
-+		snprintf(line, sizeof(line), "usb: after power g=%d c0=%d c3=%d",
-+		    (cfg & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
-+		    (cbcr[3] & CBCR_CLK_OFF) ? 0 : 1);
++		usb_publish(gcc);
++		clocks_on = (cfg & (1u << 31)) &&
++		    !(usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) &&
++		    !(usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF);
++		snprintf(line, sizeof(line), "usb: after power g=%d m=%d x=%d",
++		    (cfg & (1u << 31)) ? 1 : 0,
++		    (usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) ? 0 : 1,
++		    (usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF) ? 0 : 1);
 +		usb_stage(clocks_on ? 2 : 94, line);
 +		if (!clocks_on) {
 +			return;

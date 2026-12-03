@@ -392,11 +392,12 @@ static void draw(unsigned now) {
       snprintf(b,sizeof(b),"GIC stride=%x last redistributor read: offset=%x typer.lo=%x",
         armcpu_gic_stride,armcpu_gic_typer_probe[0],armcpu_gic_typer_probe[1]);
       line(30,b,0xff00ff88);
-      // USB console progress (the shared layer's USB console kit). The console section above is an early
-      // snapshot, so these live counters are the evidence: step walks the bring-up, txev/rxev are
-      // the last bulk completion event words a non-zero value proves transfers execute, chars counts
-      // bytes submitted on bulk IN, echo counts host round trips, poll counts the driver's polls.
-      snprintf(b,sizeof(b),"USB step=%u txev=%08x rxev=%08x chars=%u echo=%u poll=%u",
+      // USB console progress. step walks the bring-up; the five words are the GCC state the step
+      // depends on, printed raw because the history ring only keeps six lines and bsd_init pushes
+      // the usb ones out within milliseconds. s=step, g=GDSCR(0xf004), c=CFG_GDSCR(0xf008),
+      // m=master branch(0xf00c), x=cfg-NoC branch(0x502c), u=mock-UTMI branch(0xf014).
+      // In each CBCR bit0 is the enable we write and bit31 is CLK_OFF, so m=x=u ending in 1 is good.
+      snprintf(b,sizeof(b),"USB s=%u g=%08x c=%08x m=%08x x=%08x u=%08x",
         rmx1971_usb_step,rmx1971_usb_gcc,rmx1971_usb_clk,rmx1971_usb_smmu,rmx1971_usb_pll,rmx1971_usb_dwc);
       line(29,b,0xff00ff88);
     }
