@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,952 @@
+@@ -0,0 +1,976 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -79,6 +79,21 @@ new file mode 100644
 +void sweet_usb_probe(void);
 +static void sweet_usb_gadget_start(vm_offset_t dwc);
 +extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
++
++/* The panel prints rmx1971_usb_step, and the only way a bring-up verdict
++ * survives to a photograph is the history line. Both are fed here, so a stall
++ * names its own step instead of leaving "step=0" as the whole story. */
++extern void boot_progress_stage(const char *text) __attribute__((weak));
++extern volatile unsigned int rmx1971_usb_step;
++
++static void
++usb_stage(unsigned step, const char *text)
++{
++	rmx1971_usb_step = step;
++	if (boot_progress_stage) {
++		boot_progress_stage(text);
++	}
++}
 +
 +#define GCC_PA                  0x00100000
 +#define GCC_SIZE                0x00090000
@@ -128,8 +143,10 @@ new file mode 100644
 +	vm_offset_t gcc = ml_io_map(GCC_PA, GCC_SIZE);
 +	if (gcc == 0) {
 +		printf("SWEET USB: GCC map failed\n");
++		usb_stage(91, "usb: gcc map FAILED");
 +		return;
 +	}
++	usb_stage(1, "usb: gcc");
 +	gdscr = usb_rd(gcc, GCC_USB30_PRIM_GDSCR);
 +	printf("SWEET USB: GDSC usb30_prim 0x%08x (%s)\n", gdscr, (gdscr & (1u << 31)) ? "on" : "off");
 +	for (unsigned i = 0; i < sizeof(usb_cbcr) / sizeof(usb_cbcr[0]); i++) {
@@ -141,13 +158,16 @@ new file mode 100644
 +	clocks_on = (gdscr & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) && !(cbcr[3] & CBCR_CLK_OFF);
 +	if (!clocks_on) {
 +		printf("SWEET USB: controller unpowered or unclocked; DWC3 not read\n");
++		usb_stage(92, "usb: gated, DWC3 not read");
 +		return;
 +	}
 +	vm_offset_t dwc = ml_io_map(DWC3_PA, DWC3_SIZE);
 +	if (dwc == 0) {
 +		printf("SWEET USB: DWC3 map failed\n");
++		usb_stage(93, "usb: dwc map FAILED");
 +		return;
 +	}
++	usb_stage(3, "usb: dwc");
 +	printf("SWEET USB: DWC3 GSNPSID 0x%08x GCTL 0x%08x GSTS 0x%08x GUSB2PHYCFG 0x%08x\n",
 +	    usb_rd(dwc, 0xc120), usb_rd(dwc, 0xc110), usb_rd(dwc, 0xc118), usb_rd(dwc, 0xc200));
 +	printf("SWEET USB: DWC3 DCFG 0x%08x DCTL 0x%08x DEVTEN 0x%08x DSTS 0x%08x DALEPENA 0x%08x\n",
@@ -458,6 +478,7 @@ new file mode 100644
 +	ud.configured = true;
 +	ud_rx_arm();
 +	printf("SWEET USB: ECM endpoints configured\n");
++	usb_stage(9, "usb: ECM endpoints up");
 +}
 +
 +static void
@@ -494,6 +515,7 @@ new file mode 100644
 +			ud_configure();
 +		}
 +		printf("SWEET USB: configured (%u)\n", value);
++		usb_stage(10, "usb: configured by host");
 +	} else if (req == 8) {          /* GET_CONFIGURATION */
 +		data[0] = ud.configured ? 1 : 0; n = 1;
 +	} else if (req == 0) {          /* GET_STATUS */
@@ -913,6 +935,7 @@ new file mode 100644
 +	}
 +	printf("SWEET USB: dma pa=%#llx\n", (unsigned long long)ptoa_64(pn));
 +	ud.dma_pa = ptoa_64(pn);
++	usb_stage(4, "usb: dma ok");
 +	ud_if_create();
 +
 +	/* DWC3 3.30a on SDM712. Two things were wrong here:
@@ -980,6 +1003,7 @@ new file mode 100644
 +		delay(1000);
 +	}
 +	printf("SWEET USB: running (DSTS 0x%08x after %d ms), DMA at 0x%llx\n", dwc_rd(DSTS), i, ud.dma_pa);
++	usb_stage(8, "usb: run, waiting for host");
 +	if (kernel_thread_start(ud_thread, NULL, &thread) == KERN_SUCCESS) {
 +		thread_deallocate(thread);
 +	}
