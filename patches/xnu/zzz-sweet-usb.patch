@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1021 @@
+@@ -0,0 +1,1033 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -97,7 +97,8 @@ new file mode 100644
 +
 +#define GCC_PA                  0x00100000
 +#define GCC_SIZE                0x00090000
-+#define GCC_USB30_PRIM_GDSCR    0x0f004         /* bit 31: power on */
++#define GCC_USB30_PRIM_GDSCR      0x0f004       /* bit 0: SW_COLLAPSE, 1 = request off */
++#define GCC_USB30_PRIM_CFG_GDSCR  0x0f008       /* bit 31 PWR_ON, bit 16 POWER_UP_COMPLETE */
 +#define CBCR_CLK_OFF            (1u << 31)
 +
 +static const struct {
@@ -137,7 +138,7 @@ new file mode 100644
 +sweet_usb_probe(void)
 +{
 +	int enabled = 2;
-+	uint32_t gdscr, cbcr[sizeof(usb_cbcr) / sizeof(usb_cbcr[0])];
++	uint32_t gdscr, cfg, cbcr[sizeof(usb_cbcr) / sizeof(usb_cbcr[0])];
 +	bool clocks_on = true;
 +
 +	/* sweetusb=0 off, 1 report state only, 2 (default in this tree) also
@@ -155,14 +156,20 @@ new file mode 100644
 +	}
 +	usb_stage(1, "usb: gcc");
 +	gdscr = usb_rd(gcc, GCC_USB30_PRIM_GDSCR);
-+	printf("SWEET USB: GDSC usb30_prim 0x%08x (%s)\n", gdscr, (gdscr & (1u << 31)) ? "on" : "off");
++	/* PWR_ON lives in CFG_GDSCR (GDSCR + 4), bit 31, and POWER_UP_COMPLETE in
++	 * bit 16 of the same register. The GDSCR itself only carries the request
++	 * bit 0. Testing bit 31 of the GDSCR is what made the old check report
++	 * "gated" on every boot, whatever the hardware was doing. */
++	cfg = usb_rd(gcc, GCC_USB30_PRIM_CFG_GDSCR);
++	printf("SWEET USB: GDSC usb30_prim 0x%08x cfg 0x%08x (%s)\n", gdscr, cfg,
++	    (cfg & (1u << 31)) ? "on" : "off");
 +	for (unsigned i = 0; i < sizeof(usb_cbcr) / sizeof(usb_cbcr[0]); i++) {
 +		cbcr[i] = usb_rd(gcc, usb_cbcr[i].off);
 +		printf("SWEET USB: clk %-12s CBCR 0x%08x (%s)\n", usb_cbcr[i].name, cbcr[i],
 +		    (cbcr[i] & CBCR_CLK_OFF) ? "off" : "on");
 +	}
 +	/* DWC3 registers need the GDSC, the master clock and the config-NoC path. */
-+	clocks_on = (gdscr & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) && !(cbcr[3] & CBCR_CLK_OFF);
++	clocks_on = (cfg & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) && !(cbcr[3] & CBCR_CLK_OFF);
 +	if (!clocks_on) {
 +		const unsigned nclk = sizeof(usb_cbcr) / sizeof(usb_cbcr[0]);
 +		unsigned j, k;
@@ -175,12 +182,16 @@ new file mode 100644
 +		 * over, so take them here: clear the GDSC collapse bit, set CLK_ENABLE
 +		 * (bit 0) on every branch that reports off, and poll for the status
 +		 * bits instead of trusting the write. */
-+		snprintf(line, sizeof(line), "usb: gated g=%d c0=%d c3=%d", 
-+		    (gdscr & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
++		snprintf(line, sizeof(line), "usb: gated g=%d c0=%d c3=%d",
++		    (cfg & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
 +		    (cbcr[3] & CBCR_CLK_OFF) ? 0 : 1);
 +		usb_stage(92, line);
-+		usb_wr(gcc, GCC_USB30_PRIM_GDSCR, gdscr & ~1u);
-+		for (j = 0; j < 20 && !(usb_rd(gcc, GCC_USB30_PRIM_GDSCR) & (1u << 31)); j++) {
++		usb_wr(gcc, GCC_USB30_PRIM_GDSCR, usb_rd(gcc, GCC_USB30_PRIM_GDSCR) & ~1u);
++		for (j = 0; j < 50; j++) {
++			cfg = usb_rd(gcc, GCC_USB30_PRIM_CFG_GDSCR);
++			if (cfg & ((1u << 31) | (1u << 16))) {
++				break;
++			}
 +			delay(1000);
 +		}
 +		for (j = 0; j < nclk; j++) {
@@ -193,13 +204,14 @@ new file mode 100644
 +			}
 +		}
 +		gdscr = usb_rd(gcc, GCC_USB30_PRIM_GDSCR);
++		cfg = usb_rd(gcc, GCC_USB30_PRIM_CFG_GDSCR);
 +		for (j = 0; j < nclk; j++) {
 +			cbcr[j] = usb_rd(gcc, usb_cbcr[j].off);
 +		}
-+		clocks_on = (gdscr & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) &&
++		clocks_on = (cfg & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) &&
 +		    !(cbcr[3] & CBCR_CLK_OFF);
 +		snprintf(line, sizeof(line), "usb: after power g=%d c0=%d c3=%d",
-+		    (gdscr & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
++		    (cfg & (1u << 31)) ? 1 : 0, (cbcr[0] & CBCR_CLK_OFF) ? 0 : 1,
 +		    (cbcr[3] & CBCR_CLK_OFF) ? 0 : 1);
 +		usb_stage(clocks_on ? 2 : 94, line);
 +		if (!clocks_on) {
