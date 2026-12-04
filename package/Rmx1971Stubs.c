@@ -59,6 +59,7 @@ volatile u32 rmx1971_usb_okrun;
  * status of 15 means the command never cleared CMDACT. */
 volatile u32 rmx1971_usb_ep;
 volatile u32 rmx1971_usb_epst;
+volatile u32 rmx1971_usb_phy;
 
 /*
  * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c

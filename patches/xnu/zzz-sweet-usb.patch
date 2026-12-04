@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1125 @@
+@@ -0,0 +1,1138 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -94,6 +94,7 @@ new file mode 100644
 +    rmx1971_usb_evt, rmx1971_usb_dctl;
 +extern volatile unsigned int rmx1971_usb_okid, rmx1971_usb_okrst, rmx1971_usb_okrun;
 +extern volatile unsigned int rmx1971_usb_ep, rmx1971_usb_epst;
++extern volatile unsigned int rmx1971_usb_phy;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
@@ -175,6 +176,7 @@ new file mode 100644
 +	rmx1971_usb_ctl = usb_rd(dwc, 0xc110);         /* GCTL */
 +	rmx1971_usb_dsts = usb_rd(dwc, 0xc70c);        /* DSTS */
 +	rmx1971_usb_evt = usb_rd(dwc, 0xc40c);         /* GEVNTCOUNT */
++	rmx1971_usb_phy = usb_rd(dwc, 0xc200);         /* GUSB2PHYCFG */
 +	rmx1971_usb_dctl = usb_rd(dwc, 0xc704);        /* DCTL */
 +}
 +
@@ -1102,6 +1104,16 @@ new file mode 100644
 +	/* PrtCapDir (bits 13:12) = 2 is DEVICE. The old expression left 1 in that
 +	 * field, which is HOST -- every DEPCMD then hung with CMDACT set. */
 +	dwc_wr(GCTL, ((gctl0 & ~(3u << 12)) | (2u << 12)) | (1u << 0));
++	/* The two PHY control registers were never written. SUSPHY parks the UTMI
++	 * clock while the link is idle, and every command that programs an endpoint
++	 * needs that clock: DEPSTARTCFG is a core-only command and went through,
++	 * while DEPCFG sat on CMDACT and timed out. 8-bit UTMI, transmit delay 9. */
++	uint32_t g2 = dwc_rd(0xc200);
++	g2 &= ~((1u << 6) | (1u << 8) | (1u << 4));      /* SUSPHY, ENBLSLPM, ULPI */
++	g2 = (g2 & ~(0xfu << 10)) | (9u << 10);          /* USBTRDTIM, PHYIF = 8 bit */
++	dwc_wr(0xc200, g2);
++	dwc_wr(0xc2c0, dwc_rd(0xc2c0) & ~(1u << 17));    /* GUSB3PIPECTL.SUSPHY */
++
 +	dwc_wr(DCTL, dwc_rd(DCTL) | DCTL_CSFTRST);
 +	int i;
 +	for (i = 0; i < 20 && (dwc_rd(DCTL) & DCTL_CSFTRST); i++) {
@@ -1151,6 +1163,7 @@ new file mode 100644
 +		delay(1000);
 +	}
 +	rmx1971_usb_okrun = (dwc_rd(DSTS) & DSTS_DEVCTRLHLT) ? 0 : 1;
++	usb_publish_dwc(dwc);   /* live now, not the pre-configuration snapshot */
 +	printf("SWEET USB: running (DSTS 0x%08x after %d ms), DMA at 0x%llx\n", dwc_rd(DSTS), i, ud.dma_pa);
 +	usb_stage(8, "usb: run, waiting for host");
 +	if (kernel_thread_start(ud_thread, NULL, &thread) == KERN_SUCCESS) {
