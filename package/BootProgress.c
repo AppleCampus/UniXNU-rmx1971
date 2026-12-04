@@ -177,6 +177,8 @@ extern volatile unsigned boot_process_busy __attribute__((weak_import));
 static unsigned process_worker_status,process_capture_age;
 extern volatile uint32_t __attribute__((weak_import)) armcpu_smp_requested,armcpu_smp_running,armcpu_smp_conduit,armcpu_boot_mpidr;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_step,rmx1971_usb_gcc,rmx1971_usb_smmu,rmx1971_usb_dwc,rmx1971_usb_dsts,rmx1971_usb_clk,rmx1971_usb_pll;
+extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_pwr,rmx1971_usb_up,rmx1971_usb_mst,rmx1971_usb_axi,rmx1971_usb_utmi;
+extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_id,rmx1971_usb_ctl,rmx1971_usb_evt,rmx1971_usb_dctl;
 extern volatile uint32_t __attribute__((weak_import)) armcpu_smp_step[8],armcpu_smp_seen_mpidr[8],armcpu_smp_fail[8],armcpu_smp_sys[8][5],armcpu_boot_sys[5],armcpu_gic_stride,armcpu_gic_typer_probe[2];
 extern volatile int32_t __attribute__((weak_import)) armcpu_smp_psci_rc[8];
 extern volatile uint32_t __attribute__((weak_import)) armcpu_irq_phase,armcpu_irq_id,armcpu_quiesce_calls,armcpu_halt_calls;
@@ -392,14 +394,20 @@ static void draw(unsigned now) {
       snprintf(b,sizeof(b),"GIC stride=%x last redistributor read: offset=%x typer.lo=%x",
         armcpu_gic_stride,armcpu_gic_typer_probe[0],armcpu_gic_typer_probe[1]);
       line(30,b,0xff00ff88);
-      // USB console progress. step walks the bring-up; the five words are the GCC state the step
-      // depends on, printed raw because the history ring only keeps six lines and bsd_init pushes
-      // the usb ones out within milliseconds. s=step, g=GDSCR(0xf004), c=CFG_GDSCR(0xf008),
-      // m=master branch(0xf00c), x=cfg-NoC branch(0x502c), u=mock-UTMI branch(0xf014).
-      // In each CBCR bit0 is the enable we write and bit31 is CLK_OFF, so m=x=u ending in 1 is good.
-      snprintf(b,sizeof(b),"USB s=%u g=%08x c=%08x m=%08x x=%08x u=%08x",
-        rmx1971_usb_step,rmx1971_usb_gcc,rmx1971_usb_clk,rmx1971_usb_smmu,rmx1971_usb_pll,rmx1971_usb_dwc);
+      // USB bring-up, two rows because one photograph has to carry both the gating state and the
+      // controller's own registers. Status is printed as single digits on purpose: an eight digit
+      // hex word read off a photo loses digits (00000001 came back as 000000001).
+      // row 29: p = CFG_GDSCR PWR_ON, up = POWER_UP_COMPLETE, mst/axi/utmi = that branch's CLK_OFF
+      // cleared. mst and axi are what decide whether the driver touches DWC3 at all.
+      snprintf(b,sizeof(b),"USB s=%u p=%u up=%u mst=%u axi=%u utmi=%u",
+        rmx1971_usb_step,rmx1971_usb_pwr,rmx1971_usb_up,rmx1971_usb_mst,
+        rmx1971_usb_axi,rmx1971_usb_utmi);
       line(29,b,0xff00ff88);
+      // row 28: the controller, once mapped. id is GSNPSID and a 5533xxxx proves the block is
+      // clocked and answering; ctl = GCTL, sts = DSTS, evt = GEVNTCOUNT, dctl = DCTL.
+      snprintf(b,sizeof(b),"USB2 id=%08x ctl=%08x sts=%08x evt=%08x dctl=%08x",
+        rmx1971_usb_id,rmx1971_usb_ctl,rmx1971_usb_dsts,rmx1971_usb_evt,rmx1971_usb_dctl);
+      line(28,b,0xff00ff88);
     }
     {
       // eMMC (SDCC1 at 0x7c4000) probe from the shared layer's eMMC kit: step 1 means the register

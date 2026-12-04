@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1069 @@
+@@ -0,0 +1,1086 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -88,8 +88,10 @@ new file mode 100644
 +/* The panel's USB row prints these five. They started life as dead counters in
 + * Rmx1971Stubs.c; the gating question needs raw words, not a derived bool, so
 + * the row now carries GDSCR, CFG_GDSCR, master, cfg-NoC and mock-UTMI. */
-+extern volatile unsigned int rmx1971_usb_gcc, rmx1971_usb_clk, rmx1971_usb_smmu,
-+    rmx1971_usb_pll, rmx1971_usb_dwc;
++extern volatile unsigned int rmx1971_usb_pwr, rmx1971_usb_up, rmx1971_usb_mst,
++    rmx1971_usb_axi, rmx1971_usb_utmi;
++extern volatile unsigned int rmx1971_usb_id, rmx1971_usb_ctl, rmx1971_usb_dsts,
++    rmx1971_usb_evt, rmx1971_usb_dctl;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
@@ -155,11 +157,23 @@ new file mode 100644
 +static void
 +usb_publish(vm_offset_t gcc)
 +{
-+	rmx1971_usb_gcc = usb_rd(gcc, GCC_USB30_PRIM_GDSCR);
-+	rmx1971_usb_clk = usb_rd(gcc, GCC_USB30_PRIM_CFG_GDSCR);
-+	rmx1971_usb_smmu = usb_rd(gcc, CBCR_MASTER);
-+	rmx1971_usb_pll = usb_rd(gcc, CBCR_CFG_NOC_AXI);
-+	rmx1971_usb_dwc = usb_rd(gcc, CBCR_MOCK_UTMI);
++	uint32_t cfg = usb_rd(gcc, GCC_USB30_PRIM_CFG_GDSCR);
++
++	rmx1971_usb_pwr = (cfg & (1u << 31)) ? 1 : 0;
++	rmx1971_usb_up = (cfg & (1u << 16)) ? 1 : 0;
++	rmx1971_usb_mst = (usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) ? 0 : 1;
++	rmx1971_usb_axi = (usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF) ? 0 : 1;
++	rmx1971_usb_utmi = (usb_rd(gcc, CBCR_MOCK_UTMI) & CBCR_CLK_OFF) ? 0 : 1;
++}
++
++static void
++usb_publish_dwc(vm_offset_t dwc)
++{
++	rmx1971_usb_id = usb_rd(dwc, 0xc120);          /* GSNPSID */
++	rmx1971_usb_ctl = usb_rd(dwc, 0xc110);         /* GCTL */
++	rmx1971_usb_dsts = usb_rd(dwc, 0xc70c);        /* DSTS */
++	rmx1971_usb_evt = usb_rd(dwc, 0xc40c);         /* GEVNTCOUNT */
++	rmx1971_usb_dctl = usb_rd(dwc, 0xc704);        /* DCTL */
 +}
 +
 +void
@@ -196,9 +210,12 @@ new file mode 100644
 +		printf("SWEET USB: clk %-12s CBCR 0x%08x (%s)\n", usb_cbcr[i].name, cbcr[i],
 +		    (cbcr[i] & CBCR_CLK_OFF) ? "off" : "on");
 +	}
-+	/* DWC3 registers need the GDSC, the master clock and the config-NoC path. */
-+	clocks_on = (cfg & (1u << 31)) &&
-+	    !(usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) &&
++	/* DWC3 needs the master clock and the config-NoC path running. The GDSC
++	 * status bit is NOT part of this test: on this part CFG_GDSCR bit 31 reads
++	 * 0 while all three branches below it report unhalted, which cannot happen
++	 * in a collapsed domain. The branch halt bit is the reading the clock
++	 * framework itself trusts, so that is what decides here. */
++	clocks_on = !(usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) &&
 +	    !(usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF);
 +	usb_publish(gcc);
 +	if (!clocks_on) {
@@ -242,13 +259,12 @@ new file mode 100644
 +			cbcr[j] = usb_rd(gcc, usb_cbcr[j].off);
 +		}
 +		usb_publish(gcc);
-+		clocks_on = (cfg & (1u << 31)) &&
-+		    !(usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) &&
++		clocks_on = !(usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) &&
 +		    !(usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF);
-+		snprintf(line, sizeof(line), "usb: after power g=%d m=%d x=%d",
-+		    (cfg & (1u << 31)) ? 1 : 0,
++		snprintf(line, sizeof(line), "usb: after power m=%d x=%d t=%d",
 +		    (usb_rd(gcc, CBCR_MASTER) & CBCR_CLK_OFF) ? 0 : 1,
-+		    (usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF) ? 0 : 1);
++		    (usb_rd(gcc, CBCR_CFG_NOC_AXI) & CBCR_CLK_OFF) ? 0 : 1,
++		    (usb_rd(gcc, CBCR_MOCK_UTMI) & CBCR_CLK_OFF) ? 0 : 1);
 +		usb_stage(clocks_on ? 2 : 94, line);
 +		if (!clocks_on) {
 +			return;
@@ -261,6 +277,7 @@ new file mode 100644
 +		return;
 +	}
 +	usb_stage(3, "usb: dwc");
++	usb_publish_dwc(dwc);
 +	printf("SWEET USB: DWC3 GSNPSID 0x%08x GCTL 0x%08x GSTS 0x%08x GUSB2PHYCFG 0x%08x\n",
 +	    usb_rd(dwc, 0xc120), usb_rd(dwc, 0xc110), usb_rd(dwc, 0xc118), usb_rd(dwc, 0xc200));
 +	printf("SWEET USB: DWC3 DCFG 0x%08x DCTL 0x%08x DEVTEN 0x%08x DSTS 0x%08x DALEPENA 0x%08x\n",

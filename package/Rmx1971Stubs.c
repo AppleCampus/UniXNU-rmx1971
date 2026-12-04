@@ -27,6 +27,25 @@ volatile u32 rmx1971_usb_dsts;
 volatile u32 rmx1971_usb_clk;
 volatile u32 rmx1971_usb_pll;
 
+/* Gating state as single digits. An eight digit hex word photographed off the
+ * panel loses digits to OCR (00000001 came back as 000000001), and a wrong
+ * digit on a status bit is worse than no digit at all, so these five are
+ * published as 0 or 1: pwr = CFG_GDSCR PWR_ON, up = POWER_UP_COMPLETE,
+ * mst/axi/utmi = that branch's CLK_OFF cleared. */
+volatile u32 rmx1971_usb_pwr;
+volatile u32 rmx1971_usb_up;
+volatile u32 rmx1971_usb_mst;
+volatile u32 rmx1971_usb_axi;
+volatile u32 rmx1971_usb_utmi;
+
+/* The same five slots for the controller itself once it can be read: GSNPSID,
+ * GCTL, DSTS, GEVNTCOUNT, DCTL. A Synopsys id of 0x5533xxxx is the one reading
+ * that proves the block is clocked and answering. */
+volatile u32 rmx1971_usb_id;
+volatile u32 rmx1971_usb_ctl;
+volatile u32 rmx1971_usb_evt;
+volatile u32 rmx1971_usb_dctl;
+
 /*
  * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c
  * appends every console character to a ring that the CDC-ECM gadget in
