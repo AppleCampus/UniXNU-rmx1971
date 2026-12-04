@@ -53,6 +53,13 @@ volatile u32 rmx1971_usb_okid;
 volatile u32 rmx1971_usb_okrst;
 volatile u32 rmx1971_usb_okrun;
 
+/* Which endpoint command stopped the bring-up, and the status nibble the core
+ * returned for it: ep is (physical endpoint * 16 + command), so 9 is
+ * DEPSTARTCFG on ep0 and 17 is SETEPCONFIG on ep0, 33 is the IN side. A
+ * status of 15 means the command never cleared CMDACT. */
+volatile u32 rmx1971_usb_ep;
+volatile u32 rmx1971_usb_epst;
+
 /*
  * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c
  * appends every console character to a ring that the CDC-ECM gadget in

@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1114 @@
+@@ -0,0 +1,1125 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -93,6 +93,7 @@ new file mode 100644
 +extern volatile unsigned int rmx1971_usb_id, rmx1971_usb_ctl, rmx1971_usb_dsts,
 +    rmx1971_usb_evt, rmx1971_usb_dctl;
 +extern volatile unsigned int rmx1971_usb_okid, rmx1971_usb_okrst, rmx1971_usb_okrun;
++extern volatile unsigned int rmx1971_usb_ep, rmx1971_usb_epst;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
@@ -462,6 +463,8 @@ new file mode 100644
 +		if (!(v & DEPCMD_CMDACT)) {
 +			uint32_t status = (v >> 12) & 0xf;
 +			if (status) {
++				rmx1971_usb_ep = ep * 16 + (cmd & 0xf);
++				rmx1971_usb_epst = status;
 +				printf("SWEET USB: ep%u cmd 0x%x status %u\n", ep, cmd & 0xf, status);
 +				return -1;
 +			}
@@ -469,6 +472,8 @@ new file mode 100644
 +		}
 +		delay(1);
 +	}
++	rmx1971_usb_ep = ep * 16 + (cmd & 0xf);
++	rmx1971_usb_epst = 15;
 +	printf("SWEET USB: ep%u cmd 0x%x timeout\n", ep, cmd & 0xf);
 +	return -1;
 +}
@@ -1117,17 +1122,23 @@ new file mode 100644
 +	dwc_wr(GEVNTCOUNT, dwc_rd(GEVNTCOUNT) & 0xffff);
 +	ud.evt_pos = 0;
 +
-+	/* High speed, address 0 */
++	/* DCFG.DevSpd bits[2:0]: 0 = SuperSpeed, 1 = HighSpeed. It was left at 0,
++	 * which is why DSTS reported ConnectSpeed 4 (that encoding is SS) on a board
++	 * whose dts says maximum-speed = "high-speed" and which has no SS PHY, and
++	 * why ep0 was being configured with a 512 byte packet. The core then refused
++	 * the endpoint configuration and the bring-up stopped at stage 5. */
 +	uint32_t dcfg = dwc_rd(DCFG) & ~(7u | (0x7fu << 3));
-+	dwc_wr(DCFG, dcfg | 0);
++	dwc_wr(DCFG, dcfg | 1u);
 +	/* Events: disconnect, USB reset, connect done */
 +	dwc_wr(DEVTEN, 0x7);
 +
-+	/* Endpoint 0 OUT/IN: start config, control type, max packet 512 until connect done. */
++	/* Endpoint 0 OUT/IN. A control endpoint carries 64 bytes at high speed; 512
++	 * only exists for super speed, and asking for it here is what the DEPCFG
++	 * status nibble rejected. */
 +	if (ud_epcmd(0, DEPCMD_DEPSTARTCFG, 0, 0, 0) ||
-+	    ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (512u << 3), (1u << 8) | (1u << 10) | (0u << 25), 0) ||
++	    ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3), (1u << 8) | (1u << 10) | (0u << 25), 0) ||
 +	    ud_epcmd(0, DEPCMD_SETTRANSFRESOURCE, 1, 0, 0) ||
-+	    ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (512u << 3), (1u << 8) | (1u << 10) | (1u << 25), 0) ||
++	    ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3), (1u << 8) | (1u << 10) | (1u << 25), 0) ||
 +	    ud_epcmd(1, DEPCMD_SETTRANSFRESOURCE, 1, 0, 0)) {
 +		printf("SWEET USB: endpoint 0 setup failed\n");
 +		return;
