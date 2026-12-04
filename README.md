@@ -29,9 +29,11 @@ ABL → boot.img (U-Boot) → FAT32 ESP on vm-system
 | UEFI (boot manager, block I/O, console) | Working | U-Boot `EFI_LOADER` |
 | `UniXNU.efi` | Working | menu drawn on the panel, reads `unixnu.toml` |
 | XNU entry | Working | 8 CPUs, 19.2 MHz counter, kernel console on the panel |
-| Root device | In progress | `vfs_mountroot` retries; UFS driver builds, first hardware run pending |
-| USB gadget | Blocked | `fastboot usb 0` never enumerates; all flashing goes through the ABL |
-| Serial console | Not present | no UART on retail units; the framebuffer is the log |
+| Root device | Working | HFS+ root mounted read-only; `bsd_init` runs to completion |
+| Kernel → userland | In progress | `/sbin/launchd` is exec'd, then SIGKILLed by a MAC policy check |
+| USB gadget | Working | DWC3 device mode; enumerates as CDC-ECM (Linux host verified) |
+| Serial console | In progress | 64 KiB ring behind `boot_progress_putc`, drained over the gadget |
+| Volume keys | Working | TLMM gpio 24 / 92, active low; menu navigation via `button-kbd` |
 
 ## Flash
 
@@ -133,7 +135,10 @@ LBAs that matter, read from the device with `part list`, in 4 KiB units:
 
 - **Board numbers**: panel 1080x2340 at `0x9c000000`; UFS at `0x1d84000`;
   GICD `0x17a00000`, GICR `0x17a60000`; 19.2 MHz counter, vtimer INTID 19; big
-  cores 2.3 GHz, GPU 610 MHz. Volume keys are assumed on PM660L GPIO 7.
+  cores 2.3 GHz, GPU 610 MHz. Volume keys are **TLMM gpio 24 (up) and 92
+  (down)**, active low — the `pm660l_gpios 7` line inherited from the Xiaomi 8 SE
+  reference does not exist on this board, and binding it there is what left the
+  UniXNU menu with only the power key.
 - **Boot container**: `gzip` stream, not a raw `Image`, plus a DTB table the ABL
   matches by `qcom,msm-id`. Every entry has to be patched — the image cannot pick
   one, because `androidboot.dtb_idx` is ignored. See
@@ -144,6 +149,15 @@ LBAs that matter, read from the device with `part list`, in 4 KiB units:
 - **Storage**: UFS clock gate `137` is missing from the sdm670 table in U-Boot;
   the XNU root driver is read-only and probed from `vfs_mountroot()`. See
   [docs/bringup/ufs-root.md](docs/bringup/ufs-root.md).
+- **USB console**: the gadget presents itself as a serial port and streams the
+  kernel console ring. `boot_progress_putc()` already forwards every character to
+  `rmx1971_usb_log_char()`, so the panel and the host see the same bytes. The
+  ring is 64 KiB and the reader starts at its oldest byte, which means a port
+  opened after boot still shows the boot. Device side: QUSB2 PHY is brought up
+  from the qusb2-v2 table, PIPE clock comes from UTMI
+  (`qcom,select-utmi-as-pipe-clk`), and the controller needs
+  `DCTL.RUN_STOP = BIT(31)` — writing bit 0 leaves it halted with no D+ pull-up.
+  It enumerates at full speed today; `DSTS.ConnectSpeed` still reads 4.
 - **No UART**: every experiment is compiled into the image, and the kernel's
   diagnostics go to the framebuffer (`boot-progress=2`). The panel shows CPU,
   memory, clock, SMP state and the current kernel stage; `stage:` plus the PC
@@ -169,10 +183,17 @@ LBAs that matter, read from the device with `part list`, in 4 KiB units:
 
 ## Next
 
-1. Read the UFS driver's `stage:` line on hardware: `UFS ok: …` moves the problem
-   to the filesystem, `UFS: init failed <errno>` names the stage.
-2. Put a mountable root on a partition — a small HFS image first, then a full one.
-3. Userland.
+1. Get the console out of the device and into a terminal: CDC-ACM on the gadget,
+   then read it from any host with a UART-less `cat /dev/ttyACM0`.
+2. Feed the console with the real kernel log — the ring is in place, but only
+   `boot_progress_putc` writes to it today.
+3. Unblock pid 1. `launchd` is exec'd and then killed: the panel reports
+   `MAC POLICY REFUSED` followed by `unexpected SIGKILL of launchd`. That is a
+   code-signing policy check, not a filesystem problem, and it is the last thing
+   between this port and a running userland.
+4. High speed. The gadget enumerates at full speed with `maximum-speed =
+   "high-speed"` in the dts and `DCFG.DevSpd = 1`, so the HS chirp is not
+   happening — worth chasing only after the console works.
 
 ## License
 
