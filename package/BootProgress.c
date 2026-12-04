@@ -179,6 +179,7 @@ extern volatile uint32_t __attribute__((weak_import)) armcpu_smp_requested,armcp
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_step,rmx1971_usb_gcc,rmx1971_usb_smmu,rmx1971_usb_dwc,rmx1971_usb_dsts,rmx1971_usb_clk,rmx1971_usb_pll;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_pwr,rmx1971_usb_up,rmx1971_usb_mst,rmx1971_usb_axi,rmx1971_usb_utmi;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_id,rmx1971_usb_ctl,rmx1971_usb_evt,rmx1971_usb_dctl;
+extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_okid,rmx1971_usb_okrst,rmx1971_usb_okrun;
 extern volatile uint32_t __attribute__((weak_import)) armcpu_smp_step[8],armcpu_smp_seen_mpidr[8],armcpu_smp_fail[8],armcpu_smp_sys[8][5],armcpu_boot_sys[5],armcpu_gic_stride,armcpu_gic_typer_probe[2];
 extern volatile int32_t __attribute__((weak_import)) armcpu_smp_psci_rc[8];
 extern volatile uint32_t __attribute__((weak_import)) armcpu_irq_phase,armcpu_irq_id,armcpu_quiesce_calls,armcpu_halt_calls;
@@ -399,9 +400,11 @@ static void draw(unsigned now) {
       // hex word read off a photo loses digits (00000001 came back as 000000001).
       // row 29: p = CFG_GDSCR PWR_ON, up = POWER_UP_COMPLETE, mst/axi/utmi = that branch's CLK_OFF
       // cleared. mst and axi are what decide whether the driver touches DWC3 at all.
-      snprintf(b,sizeof(b),"USB s=%u p=%u up=%u mst=%u axi=%u utmi=%u",
-        rmx1971_usb_step,rmx1971_usb_pwr,rmx1971_usb_up,rmx1971_usb_mst,
-        rmx1971_usb_axi,rmx1971_usb_utmi);
+      // id = GSNPSID looks like a DWC3, rst = CSFTRST self-cleared, run = RUN_STOP took and
+      // DSTS.DevCtrlHlt dropped. p and up are the GDSC status bits, kept only as a cross-check.
+      snprintf(b,sizeof(b),"USB s=%u id=%u rst=%u run=%u p=%u up=%u",
+        rmx1971_usb_step,rmx1971_usb_okid,rmx1971_usb_okrst,rmx1971_usb_okrun,
+        rmx1971_usb_pwr,rmx1971_usb_up);
       line(29,b,0xff00ff88);
       // row 28: the controller, once mapped. id is GSNPSID and a 5533xxxx proves the block is
       // clocked and answering; ctl = GCTL, sts = DSTS, evt = GEVNTCOUNT, dctl = DCTL.

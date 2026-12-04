@@ -46,6 +46,13 @@ volatile u32 rmx1971_usb_ctl;
 volatile u32 rmx1971_usb_evt;
 volatile u32 rmx1971_usb_dctl;
 
+/* The three steps that have to happen in order for anything to enumerate:
+ * id = GSNPSID looks like a DWC3, rst = the device soft reset cleared on its
+ * own, run = RUN_STOP asserted and DSTS no longer reports DevCtrlHlt. */
+volatile u32 rmx1971_usb_okid;
+volatile u32 rmx1971_usb_okrst;
+volatile u32 rmx1971_usb_okrun;
+
 /*
  * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c
  * appends every console character to a ring that the CDC-ECM gadget in

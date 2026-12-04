@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1086 @@
+@@ -0,0 +1,1114 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -92,6 +92,7 @@ new file mode 100644
 +    rmx1971_usb_axi, rmx1971_usb_utmi;
 +extern volatile unsigned int rmx1971_usb_id, rmx1971_usb_ctl, rmx1971_usb_dsts,
 +    rmx1971_usb_evt, rmx1971_usb_dctl;
++extern volatile unsigned int rmx1971_usb_okid, rmx1971_usb_okrst, rmx1971_usb_okrun;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
@@ -278,6 +279,9 @@ new file mode 100644
 +	}
 +	usb_stage(3, "usb: dwc");
 +	usb_publish_dwc(dwc);
++	/* The high half of GSNPSID is the ASCII of "U3" on every DWC3. Anything
++	 * else means the read reached an unclocked block or the wrong address. */
++	rmx1971_usb_okid = ((usb_rd(dwc, 0xc120) >> 16) == 0x5533) ? 1 : 0;
 +	printf("SWEET USB: DWC3 GSNPSID 0x%08x GCTL 0x%08x GSTS 0x%08x GUSB2PHYCFG 0x%08x\n",
 +	    usb_rd(dwc, 0xc120), usb_rd(dwc, 0xc110), usb_rd(dwc, 0xc118), usb_rd(dwc, 0xc200));
 +	printf("SWEET USB: DWC3 DCFG 0x%08x DCTL 0x%08x DEVTEN 0x%08x DSTS 0x%08x DALEPENA 0x%08x\n",
@@ -338,18 +342,24 @@ new file mode 100644
 + * reports a cable (dwc3_qcom_vbus_override_enable).
 + */
 +#define QSCRATCH_PA             0x0a6f8800
++#define QSCRATCH_GENERAL_CFG    0x08
++#define   PIPE_UTMI_CLK_SEL     (1u << 0)
++#define   PIPE3_PHYSTATUS_SW    (1u << 3)
++#define   PIPE_UTMI_CLK_DIS     (1u << 8)
 +#define QSCRATCH_HS_PHY_CTRL    0x10
 +#define   UTMI_OTG_VBUS_VALID   (1u << 20)
 +#define   SW_SESSVLD_SEL        (1u << 28)
 +#define QSCRATCH_SS_PHY_CTRL    0x30
 +#define   LANE0_PWR_PRESENT     (1u << 24)
 +
-+/* DWC3 DCTL layout (GSNPSID 0x5533300a = DWC3 3.30a): RunStop is bit 0
-+ * and CSFTRST bit 1. Bits 31/30 are reserved and read back as 0, so the
-+ * old "soft reset done after 1 ms" was a no-op: the controller never ran
-+ * (DCTL bit0 stayed 0) and every DEPCMD hung with CMDACT still set. */
-+#define DCTL_RUN_STOP   (1u << 0)
-+#define DCTL_CSFTRST    (1u << 1)
++/* DWC3 DCTL layout, from the Synopsys register map: bit 31 is RUN_STOP and
++ * bit 30 is CSFTRST; bits [4:1] are TSTCTRL, the test-mode field. An earlier
++ * round here "corrected" these to bits 0 and 1 on the theory that 31/30 read
++ * back as zero -- they do, because RUN_STOP only reads back once the core is
++ * running. With bit 0 written instead, RUN_STOP never asserted, so the core
++ * never drove D+ and ep0 could never see a SETUP. That is the ep0 timeout. */
++#define DCTL_RUN_STOP   (1u << 31)
++#define DCTL_CSFTRST    (1u << 30)
 +#define DSTS_DEVCTRLHLT (1u << 22)
 +
 +#define DEPCMD_SETEPCONFIG      1
@@ -1057,14 +1067,43 @@ new file mode 100644
 +	 *    reset. If it still will not clear, drop the reset and carry on:
 +	 *    ABL already left the core halted with the PHY up, and the event
 +	 *    buffer, DCFG, endpoints and RunStop are reprogrammed below. */
++	/* The wrapper comes first. This board has no SS PHY, so the dts says
++	 * `qcom,select-utmi-as-pipe-clk`: the PIPE clock has to be driven from
++	 * UTMI or PIPE3 PHYSTATUS never releases and the core hangs in reset.
++	 * The same wrapper needs a faked VBUS session, otherwise the core decides
++	 * no cable is attached and never pulls D+ up. */
++	vm_offset_t qs = ml_io_map(QSCRATCH_PA, 0x1000);
++	if (qs != 0) {
++		uint32_t gen = usb_rd(qs, QSCRATCH_GENERAL_CFG);
++		uint32_t hs, ss;
++
++		usb_wr(qs, QSCRATCH_GENERAL_CFG, gen | PIPE_UTMI_CLK_DIS);
++		delay(200);
++		usb_wr(qs, QSCRATCH_GENERAL_CFG,
++		    gen | PIPE_UTMI_CLK_DIS | PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW);
++		delay(200);
++		usb_wr(qs, QSCRATCH_GENERAL_CFG,
++		    (gen | PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW) & ~PIPE_UTMI_CLK_DIS);
++		delay(200);
++
++		hs = usb_rd(qs, QSCRATCH_HS_PHY_CTRL);
++		ss = usb_rd(qs, QSCRATCH_SS_PHY_CTRL);
++		usb_wr(qs, QSCRATCH_HS_PHY_CTRL, hs | UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL);
++		usb_wr(qs, QSCRATCH_SS_PHY_CTRL, ss | LANE0_PWR_PRESENT);
++		usb_stage(5, "usb: qscratch utmi pipe clk");
++	}
++
 +	uint32_t gctl0 = dwc_rd(GCTL);
-+	dwc_wr(GCTL, (gctl0 | (1u << 0)) & ~(3u << 12) | (1u << 12));
++	/* PrtCapDir (bits 13:12) = 2 is DEVICE. The old expression left 1 in that
++	 * field, which is HOST -- every DEPCMD then hung with CMDACT set. */
++	dwc_wr(GCTL, ((gctl0 & ~(3u << 12)) | (2u << 12)) | (1u << 0));
 +	dwc_wr(DCTL, dwc_rd(DCTL) | DCTL_CSFTRST);
 +	int i;
 +	for (i = 0; i < 20 && (dwc_rd(DCTL) & DCTL_CSFTRST); i++) {
 +		delay(1000);
 +	}
 +	bool reset_ok = !(dwc_rd(DCTL) & DCTL_CSFTRST);
++	rmx1971_usb_okrst = reset_ok ? 1 : 0;
 +	if (!reset_ok) {
 +		dwc_wr(DCTL, dwc_rd(DCTL) & ~DCTL_CSFTRST);
 +	}
@@ -1096,22 +1135,11 @@ new file mode 100644
 +	dwc_wr(DALEPENA, 0x3);
 +	ud_start_setup();
 +
-+	vm_offset_t qs = ml_io_map(QSCRATCH_PA, 0x100);
-+	if (qs != 0) {
-+		uint32_t hs = usb_rd(qs, QSCRATCH_HS_PHY_CTRL), ss = usb_rd(qs, QSCRATCH_SS_PHY_CTRL);
-+		printf("SWEET USB: QSCRATCH HS_PHY_CTRL 0x%08x SS_PHY_CTRL 0x%08x GENERAL_CFG 0x%08x\n",
-+		    hs, ss, usb_rd(qs, 0x08));
-+		*(volatile uint32_t *)(qs + QSCRATCH_HS_PHY_CTRL) = hs | UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL;
-+		*(volatile uint32_t *)(qs + QSCRATCH_SS_PHY_CTRL) = ss | LANE0_PWR_PRESENT;
-+		__asm__ volatile ("dsb sy" ::: "memory");
-+		printf("SWEET USB: VBUS override on: HS_PHY_CTRL 0x%08x SS_PHY_CTRL 0x%08x\n",
-+		    usb_rd(qs, QSCRATCH_HS_PHY_CTRL), usb_rd(qs, QSCRATCH_SS_PHY_CTRL));
-+	}
-+
 +	dwc_wr(DCTL, dwc_rd(DCTL) | DCTL_RUN_STOP);
 +	for (i = 0; i < 500 && (dwc_rd(DSTS) & DSTS_DEVCTRLHLT); i++) {
 +		delay(1000);
 +	}
++	rmx1971_usb_okrun = (dwc_rd(DSTS) & DSTS_DEVCTRLHLT) ? 0 : 1;
 +	printf("SWEET USB: running (DSTS 0x%08x after %d ms), DMA at 0x%llx\n", dwc_rd(DSTS), i, ud.dma_pa);
 +	usb_stage(8, "usb: run, waiting for host");
 +	if (kernel_thread_start(ud_thread, NULL, &thread) == KERN_SUCCESS) {
