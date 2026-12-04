@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1193 @@
+@@ -0,0 +1,1195 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -577,21 +577,28 @@ new file mode 100644
 +	18, 1, 0x00, 0x02, 0x02, 0x00, 0x00, 64,
 +	0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 1, 2, 3, 1,
 +};
-+static const uint8_t ud_cfg_desc[80] = {
-+	9, 2, 80, 0, 2, 1, 0, 0x80, 250,                /* config: 2 interfaces, 500 mA */
-+	9, 4, 0, 0, 1, 0x02, 0x06, 0x00, 0,             /* comm interface 0: CDC ECM, 1 endpoint */
++/*
++ * CDC-ACM instead of CDC-ECM: Windows ships usbser.sys for ACM, so the port
++ * appears as COMx with no driver install, while ECM has no in-box driver on
++ * the desktop SKUs at all. Same two bulk endpoints and same notification
++ * endpoint, so the endpoint plumbing is unchanged; only the class codes and the
++ * control requests differ.
++ */
++static const uint8_t ud_cfg_desc[67] = {
++	9, 2, 67, 0, 2, 1, 0, 0x80, 250,                /* config: 2 interfaces, 500 mA */
++	9, 4, 0, 0, 1, 0x02, 0x02, 0x01, 0,             /* comm interface: CDC, ACM, AT commands */
 +	5, 0x24, 0x00, 0x10, 0x01,                      /* header, CDC 1.10 */
++	5, 0x24, 0x01, 0x00, 0x01,                      /* call management: no caps, data iface 1 */
++	4, 0x24, 0x02, 0x02,                            /* ACM: supports Set/Get_Line_Coding */
 +	5, 0x24, 0x06, 0, 1,                            /* union: control 0, data 1 */
-+	13, 0x24, 0x0f, 4, 0, 0, 0, 0, 0xea, 0x05, 0, 0, 0, /* ethernet: MAC string 4, max segment 1514 */
-+	7, 5, 0x82, 0x03, 16, 0, 9,                     /* ep 0x82 interrupt IN, 16 bytes, 2^(9-1) uframes */
-+	9, 4, 1, 0, 0, 0x0a, 0x00, 0x00, 0,             /* data interface 1 alt 0: no endpoints */
-+	9, 4, 1, 1, 2, 0x0a, 0x00, 0x00, 0,             /* data interface 1 alt 1: two bulk endpoints */
++	7, 5, 0x82, 0x03, 16, 0, 9,                     /* ep 0x82 interrupt IN, 16 bytes */
++	9, 4, 1, 0, 2, 0x0a, 0x00, 0x00, 0,             /* data interface: two bulk endpoints */
 +	7, 5, 0x81, 0x02, 0x00, 0x02, 0,                /* ep 0x81 bulk IN, 512 */
 +	7, 5, 0x01, 0x02, 0x00, 0x02, 0,                /* ep 0x01 bulk OUT, 512 */
 +};
 +/* The host side's MAC (ECM iMACAddress); the phone's own is ..:02 */
 +static const char *const ud_strings[] = {
-+	NULL, "ios-sweet", "Sweet iOS (USB Ethernet)", "0001", "02005E77EE01",
++	NULL, "ios-sweet", "Sweet iOS Console", "0001", "02005E77EE01",
 +};
 +static const uint8_t ud_phone_mac[ETHER_ADDR_LEN] = { 0x02, 0x00, 0x5e, 0x77, 0xee, 0x02 };
 +
@@ -671,8 +678,18 @@ new file mode 100644
 +
 +	printf("SWEET USB: setup %02x %02x %04x %04x len %u\n", type, req, value, index, length);
 +	ud.data_in = (type & 0x80) != 0;
-+	if ((type & 0x60) == 0x20) {    /* class request (e.g. SET_ETHERNET_PACKET_FILTER) */
-+		ok = (length == 0);
++	if ((type & 0x60) == 0x20) {    /* CDC class request */
++		/* 0x20 SET_LINE_CODING carries 7 bytes we do not act on -- the data
++		 * stage is armed below and its completion leads into the status
++		 * stage. 0x21 GET_LINE_CODING must answer 115200 8N1, because a
++		 * terminal will not open the port otherwise. */
++		static const uint8_t line_coding[7] = { 0x00, 0xc2, 0x01, 0x00, 0x00, 0x00, 0x08 };
++		if ((type & 0x80) != 0 && req == 0x21) {
++			memcpy(data, line_coding, sizeof(line_coding));
++			n = sizeof(line_coding);
++		} else if ((type & 0x80) != 0) {
++			ok = false;
++		}
 +	} else if ((type & 0x60) != 0) {
 +		ok = false;
 +	} else if (req == 6) {          /* GET_DESCRIPTOR */
@@ -1055,38 +1072,23 @@ new file mode 100644
 +static void
 +ud_log_thread(void *arg __unused, wait_result_t wr __unused)
 +{
-+	static char chunk[1400];
-+	socket_t so = NULL;
-+	struct sockaddr_in to;
++	static char chunk[448];
 +	uint64_t pos = sweet_log_position();
 +
-+	pos = pos > 65536 ? pos - 65536 : 0;
-+	bzero(&to, sizeof(to));
-+	to.sin_len = sizeof(to);
-+	to.sin_family = AF_INET;
-+	to.sin_port = htons(5140);
-+	to.sin_addr.s_addr = htonl(0xc0a80701);         /* 192.168.7.1 */
++	/* Start at the end: by the time the host opens the port the boot lines are
++	 * long gone, and replaying them would only delay what matters now. */
 +	for (;;) {
-+		ud_sleep_ms(100);
-+		if (!ud.configured) {
++		ud_sleep_ms(20);
++		if (!ud.configured || ud.tx_busy) {
 +			continue;
 +		}
-+		if (so == NULL && sock_socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP, NULL, NULL, &so) != 0) {
-+			so = NULL;
++		uint32_t n = sweet_log_copy(&pos, chunk, sizeof(chunk));
++		if (n == 0) {
 +			continue;
 +		}
-+		uint32_t n;
-+		while ((n = sweet_log_copy(&pos, chunk, sizeof(chunk))) > 0) {
-+			struct iovec iov = { .iov_base = chunk, .iov_len = n };
-+			struct msghdr msg = {
-+				.msg_name = &to, .msg_namelen = sizeof(to),
-+				.msg_iov = &iov, .msg_iovlen = 1,
-+			};
-+			size_t sent = 0;
-+			if (sock_send(so, &msg, 0, &sent) != 0) {
-+				break;          /* no route/ARP yet: retry later */
-+			}
-+		}
++		memcpy((void *)(ud.dma + UD_TX), chunk, n);
++		ud.tx_busy = true;
++		ud_start_trb(EP_TX, UD_TRB_TX, UD_TX, n, TRBCTL_NORMAL);
 +	}
 +}
 +
@@ -1111,8 +1113,8 @@ new file mode 100644
 +	}
 +	printf("SWEET USB: dma pa=%#llx\n", (unsigned long long)ptoa_64(pn));
 +	ud.dma_pa = ptoa_64(pn);
-+	usb_stage(4, "usb: dma ok");
 +	ud_if_create();
++	usb_stage(4, "usb: dma ok");
 +
 +	/* DWC3 3.30a on SDM712. Two things were wrong here:
 +	 *  - GCTL.PrtCapDir (bits 13:12) reads 0b10 = OTG. Every DEPCFG/DEPCMD
@@ -1226,7 +1228,7 @@ new file mode 100644
 +	}
 +	int livelog = 1;
 +	PE_parse_boot_argn("sweetusblog", &livelog, sizeof(livelog));
-+	if (livelog && ud.ifp != NULL && kernel_thread_start(ud_log_thread, NULL, &thread) == KERN_SUCCESS) {
++	if (livelog && kernel_thread_start(ud_log_thread, NULL, &thread) == KERN_SUCCESS) {
 +		thread_deallocate(thread);
 +	}
 +}
