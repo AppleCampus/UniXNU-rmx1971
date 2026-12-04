@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1195 @@
+@@ -0,0 +1,1196 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -1073,10 +1073,11 @@ new file mode 100644
 +ud_log_thread(void *arg __unused, wait_result_t wr __unused)
 +{
 +	static char chunk[448];
-+	uint64_t pos = sweet_log_position();
-+
-+	/* Start at the end: by the time the host opens the port the boot lines are
-+	 * long gone, and replaying them would only delay what matters now. */
++	uint64_t end = sweet_log_position();
++	/* Begin at the oldest byte the ring still holds, not at the current end:
++	 * the boot log is exactly what a port opened after the fact needs to show,
++	 * and the 64 KiB ring still has it. */
++	uint64_t pos = end > 65536 ? end - 65536 : 0;
 +	for (;;) {
 +		ud_sleep_ms(20);
 +		if (!ud.configured || ud.tx_busy) {
