@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1632 @@
+@@ -0,0 +1,1637 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -219,6 +219,9 @@ new file mode 100644
 +/* The thread that runs load_init_program, remembered so the host can ask where it
 + * stopped. bsdinit_task names each step through boot_progress_stage before it
 + * execs, so the note is taken on the thread that later blocks or spins there. */
++extern vm_offset_t thread_get_kernel_stack(thread_t);
++extern vm_offset_t kernel_stack_size;
++
 +void *rmx1971_boot_thread;
 +void
 +rmx1971_boot_thread_note(const char *text)
@@ -360,6 +363,8 @@ new file mode 100644
 +		break;
 +	}
 +	case 'K': {
++		/* struct thread is opaque in the BSD headers, so use the accessor the
++		 * osfmk exports instead of reaching into the layout. */
 +		thread_t t = (thread_t)rmx1971_boot_thread;
 +		uint64_t base, top;
 +
@@ -367,14 +372,14 @@ new file mode 100644
 +			ud_out("E no boot thread noted");
 +			break;
 +		}
-+		base = (uint64_t)t->kernel_stack;
++		base = (uint64_t)thread_get_kernel_stack(t);
 +		top = base + (uint64_t)kernel_stack_size;
-+		snprintf(line, sizeof(line), "K th=%lx st=%d ev=%lx ksp=%lx",
-+		    (unsigned long)t, t->state, (unsigned long)t->wait_event,
-+		    (unsigned long)base);
++		snprintf(line, sizeof(line), "K th=%lx ksp=%lx sz=%lx",
++		    (unsigned long)t, (unsigned long)base,
++		    (unsigned long)kernel_stack_size);
 +		ud_out(line);
 +		ud_stack(top - 2048, 2048);	/* newest frames, next to the switch point */
-+		ud_stack(base, 512);		/* in case kernel_stack is the base */
++		ud_stack(base, 512);		/* in case ksp is the stack base */
 +		break;
 +	}
 +	case 0:
