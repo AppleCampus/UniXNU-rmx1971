@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1316 @@
+@@ -0,0 +1,1332 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -495,6 +495,7 @@ new file mode 100644
 +#define DEPCMD_SETTRANSFRESOURCE 2
 +#define DEPCMD_SETSTALL         4
 +#define DEPCMD_STARTTRANSFER    6
++#define DEPCMD_ENDTRANSFER      8      /* abort the transfer on that endpoint */
 +#define DEPCMD_DEPSTARTCFG      9
 +#define DEPCMD_CMDACT           (1u << 10)
 +
@@ -1168,6 +1169,7 @@ new file mode 100644
 +ud_log_thread(void *arg __unused, wait_result_t wr __unused)
 +{
 +	static char chunk[448];
++	unsigned stuck = 0;
 +	uint64_t end = sweet_log_position();
 +	/* Begin at the oldest byte the ring still holds, not at the current end:
 +	 * the boot log is exactly what a port opened after the fact needs to show,
@@ -1178,9 +1180,23 @@ new file mode 100644
 +		rmx1971_usb_pm = rmx1971_usb_pm < 9 ? rmx1971_usb_pm + 1 : 9;
 +		rmx1971_usb_lg = (unsigned)(sweet_log_position() >> 10) > 9 ? 9
 +		    : (unsigned)(sweet_log_position() >> 10);
-+		if (!ud.configured || ud.tx_busy) {
++		if (!ud.configured) {
 +			continue;
 +		}
++		if (ud.tx_busy) {
++			/* A completion that never arrives leaves the busy flag set and the
++			 * pump silent forever, which is what the first capture showed: a few
++			 * chunks arrived, then nothing. Abort the stale transfer and carry on
++			 * rather than waiting on an event that is not coming. */
++			if (++stuck > 10) {
++				ud_epcmd(EP_TX, DEPCMD_ENDTRANSFER, 0, 0, 0);
++				ud.tx_busy = false;
++				rmx1971_usb_ts = 13;
++				stuck = 0;
++			}
++			continue;
++		}
++		stuck = 0;
 +		/* Hold everything until a host opens the port. Sending earlier only
 +		 * feeds a tty nobody reads, and the read position moves past bytes
 +		 * that cannot be recovered. */
