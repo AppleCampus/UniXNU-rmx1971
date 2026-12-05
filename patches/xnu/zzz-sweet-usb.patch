@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1332 @@
+@@ -0,0 +1,1364 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -133,6 +133,25 @@ new file mode 100644
 + * write is skipped rather than corrupting neighbouring FIFOs; fa records which of
 + * the three happened.
 + */
++extern void rmx1971_usb_log_char(char c) __attribute__((weak));
++
++/* Put a line on the console ring, prefixed so it is recognisable next to the
++ * kernel's own console text and the '#' stage mirror. Nothing here may print:
++ * that would feed itself. */
++static void
++usb_note(const char *text)
++{
++	if (rmx1971_usb_log_char) {
++		const char *p;
++		rmx1971_usb_log_char('!');
++		rmx1971_usb_log_char(' ');
++		for (p = text; *p; ++p) {
++			rmx1971_usb_log_char(*p);
++		}
++		rmx1971_usb_log_char('\n');
++	}
++}
++
 +static void
 +usb_tx_fifo_setup(vm_offset_t dwc)
 +{
@@ -1169,7 +1188,7 @@ new file mode 100644
 +ud_log_thread(void *arg __unused, wait_result_t wr __unused)
 +{
 +	static char chunk[448];
-+	unsigned stuck = 0;
++	unsigned stuck = 0, beats = 0;
 +	uint64_t end = sweet_log_position();
 +	/* Begin at the oldest byte the ring still holds, not at the current end:
 +	 * the boot log is exactly what a port opened after the fact needs to show,
@@ -1180,6 +1199,16 @@ new file mode 100644
 +		rmx1971_usb_pm = rmx1971_usb_pm < 9 ? rmx1971_usb_pm + 1 : 9;
 +		rmx1971_usb_lg = (unsigned)(sweet_log_position() >> 10) > 9 ? 9
 +		    : (unsigned)(sweet_log_position() >> 10);
++		if (++beats >= 250) {           /* ~5 s at the 20 ms cadence */
++			char hb[64];
++			beats = 0;
++			if (ud.configured && ud.dtr) {
++				snprintf(hb, sizeof(hb), "usb: alive tx=%u cm=%u ts=%u lg=%u",
++				    (unsigned)rmx1971_usb_tx, (unsigned)rmx1971_usb_cm,
++				    (unsigned)rmx1971_usb_ts, (unsigned)rmx1971_usb_lg);
++				usb_note(hb);
++			}
++		}
 +		if (!ud.configured) {
 +			continue;
 +		}
@@ -1190,9 +1219,12 @@ new file mode 100644
 +			 * rather than waiting on an event that is not coming. */
 +			if (++stuck > 10) {
 +				ud_epcmd(EP_TX, DEPCMD_ENDTRANSFER, 0, 0, 0);
++				/* the aborted transfer may leave a stale resource behind */
++				ud_epcmd(EP_TX, DEPCMD_SETTRANSFRESOURCE, 1, 0, 0);
 +				ud.tx_busy = false;
 +				rmx1971_usb_ts = 13;
 +				stuck = 0;
++				usb_note("usb: transfer stuck, aborted");
 +			}
 +			continue;
 +		}
