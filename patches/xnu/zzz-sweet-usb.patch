@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1364 @@
+@@ -0,0 +1,1570 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -138,6 +138,205 @@ new file mode 100644
 +/* Put a line on the console ring, prefixed so it is recognisable next to the
 + * kernel's own console text and the '#' stage mirror. Nothing here may print:
 + * that would feed itself. */
++
++/* ---- console command channel -------------------------------------------
++ *
++ * Anything the host writes to the tty arrives on the bulk OUT endpoint. Short
++ * writes are commands, not frames, so they are parsed here instead of being
++ * handed to the network interface. Replies go back through the same ring the
++ * log uses, prefixed '@', which means they arrive on the port that is already
++ * being read and need no second protocol.
++ *
++ *   H                help
++ *   S                the same counters the panel shows
++ *   R<off>,<len>     console ring, offset from its oldest byte (read-only)
++ *   M<addr>,<len>    kernel virtual memory, page-checked first, max 256 bytes
++ *   K                panic on request (proves the panic path end to end)
++ */
++extern uint32_t sweet_log_peek(uint64_t off, char *out, uint32_t max);
++extern void panic(const char *fmt, ...);
++
++static char ud_cmd[80];
++static unsigned ud_cmd_n;
++
++static void
++ud_emit(const char *s, uint32_t n)
++{
++	uint32_t i;
++
++	if (!rmx1971_usb_log_char) {
++		return;
++	}
++	for (i = 0; i < n; i++) {
++		rmx1971_usb_log_char(s[i]);
++	}
++}
++
++static void
++ud_out(const char *text)
++{
++	if (!rmx1971_usb_log_char) {
++		return;
++	}
++	rmx1971_usb_log_char('@');
++	rmx1971_usb_log_char(' ');
++	while (*text) {
++		rmx1971_usb_log_char(*text++);
++	}
++	rmx1971_usb_log_char('\n');
++}
++
++static uint64_t
++ud_num(const char **pp)
++{
++	const char *p = *pp;
++	uint64_t v = 0;
++	int base = 10;
++
++	while (*p == ' ') {
++		p++;
++	}
++	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
++		base = 16;
++		p += 2;
++	}
++	for (;;) {
++		unsigned d;
++		if (*p >= '0' && *p <= '9') {
++			d = (unsigned)(*p - '0');
++		} else if (base == 16 && *p >= 'a' && *p <= 'f') {
++			d = (unsigned)(*p - 'a' + 10);
++		} else if (base == 16 && *p >= 'A' && *p <= 'F') {
++			d = (unsigned)(*p - 'A' + 10);
++		} else {
++			break;
++		}
++		v = v * (uint64_t)base + d;
++		p++;
++	}
++	*pp = p;
++	return v;
++}
++
++static void
++ud_cmd_dump(uint64_t addr, uint64_t len)
++{
++	static const char hex[] = "0123456789abcdef";
++	char line[80];
++	uint64_t i;
++	unsigned k;
++
++	if (len == 0 || len > 256) {
++		ud_out("E length must be 1..256");
++		return;
++	}
++	/* Reading an unmapped kernel address faults, and there is no recovery here,
++	 * so refuse unless both ends of the range are backed by a page. */
++	if (pmap_find_phys(kernel_pmap, (addr64_t)addr) == 0 ||
++	    pmap_find_phys(kernel_pmap, (addr64_t)(addr + len - 1)) == 0) {
++		ud_out("E not mapped");
++		return;
++	}
++	for (i = 0; i < len; i += 16) {
++		unsigned n = 0;
++		line[n++] = 'M';
++		line[n++] = ' ';
++		for (k = 0; k < 8; k++) {
++			unsigned shift = 28 - 4 * k;
++			line[n++] = hex[((addr + i) >> shift) & 0xf];
++		}
++		line[n++] = ':';
++		for (k = 0; k < 16 && i + k < len; k++) {
++			unsigned char b = ((const unsigned char *)(uint64_t)(addr + i))[k];
++			line[n++] = ' ';
++			line[n++] = hex[b >> 4];
++			line[n++] = hex[b & 0xf];
++		}
++		ud_out(line);
++	}
++}
++
++static void
++ud_cmd_run(void)
++{
++	char line[96];
++	const char *p;
++
++	ud_cmd[ud_cmd_n] = 0;
++	ud_cmd_n = 0;
++	p = ud_cmd;
++	while (*p == ' ') {
++		p++;
++	}
++	switch (*p) {
++	case 'H':
++		ud_out("H S status | R<off>,<len> ring | M<addr>,<len> memory | K panic");
++		break;
++	case 'S':
++		snprintf(line, sizeof(line),
++		    "S ep=%u st=%u pm=%u lg=%u tx=%u cm=%u ts=%u fa=%u dt=%u",
++		    (unsigned)rmx1971_usb_ep, (unsigned)rmx1971_usb_epst,
++		    (unsigned)rmx1971_usb_pm, (unsigned)rmx1971_usb_lg,
++		    (unsigned)rmx1971_usb_tx, (unsigned)rmx1971_usb_cm,
++		    (unsigned)rmx1971_usb_ts, (unsigned)rmx1971_usb_fa,
++		    (unsigned)rmx1971_usb_dt);
++		ud_out(line);
++		break;
++	case 'R': {
++		uint64_t off, len;
++		static char buf[256];
++		uint32_t got;
++		p++;
++		off = ud_num(&p);
++		if (*p == ',') {
++			p++;
++		}
++		len = ud_num(&p);
++		if (len == 0 || len > sizeof(buf)) {
++			len = sizeof(buf);
++		}
++		got = sweet_log_peek(off, buf, (uint32_t)len);
++		ud_emit(buf, got);
++		break;
++	}
++	case 'M': {
++		uint64_t addr, len;
++		p++;
++		addr = ud_num(&p);
++		if (*p == ',') {
++			p++;
++		}
++		len = ud_num(&p);
++		ud_cmd_dump(addr, len);
++		break;
++	}
++	case 'K':
++		ud_out("K panicking now");
++		panic("rmx1971: panic requested from the console");
++		break;
++	case 0:
++		break;
++	default:
++		ud_out("E unknown command, H for help");
++		break;
++	}
++}
++
++static void
++ud_cmd_char(char c)
++{
++	if (c == '\r') {
++		return;
++	}
++	if (c != '\n') {
++		if (ud_cmd_n < sizeof(ud_cmd) - 1) {
++			ud_cmd[ud_cmd_n++] = c;
++		}
++		return;
++	}
++	ud_cmd_run();
++}
++
 +static void
 +usb_note(const char *text)
 +{
@@ -874,6 +1073,13 @@ new file mode 100644
 +	ud_sync(UD_TRB_RX, 16);
 +	uint32_t len = UD_FRAME_MAX - (t[2] & 0xffffff);
 +	ud_sync(UD_RX, UD_FRAME_MAX);
++	/* Short writes are console commands; they are never frames. */
++	{
++		uint32_t i;
++		for (i = 0; i < len && i < 512; i++) {
++			ud_cmd_char(((const char *)(ud.dma + UD_RX))[i]);
++		}
++	}
 +	if (ud.ifp != NULL && len >= ETHER_HDR_LEN && len <= ETHER_MAX_LEN) {
 +		/*
 +		 * One mbuf with a 2 KiB cluster holds any frame. (mbuf_allocpacket
@@ -1405,7 +1611,7 @@ diff --git a/bsd/dev/sweet_log.c b/bsd/dev/sweet_log.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_log.c
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,78 @@
 +/*
 + * Console ring for the USB log stream (RMX1971).
 + *
@@ -1461,5 +1667,26 @@ new file mode 100644
 +		at++;
 +	}
 +	*pos = at;
++	return n;
++}
++
++/*
++ * Read the ring without consuming it. Offsets count from the oldest byte still
++ * held, so 0 is "as far back as the ring goes" and the host can walk the whole
++ * 64 KiB repeatedly -- the console command channel uses this instead of the
++ * drain pointer, which is single-reader by design.
++ */
++uint32_t
++sweet_log_peek(uint64_t off, char *out, uint32_t max)
++{
++	uint64_t end = __atomic_load_n(&sweet_log_written, __ATOMIC_ACQUIRE);
++	uint64_t start = end > SWEET_LOG_RING ? end - SWEET_LOG_RING : 0;
++	uint64_t at = start + off;
++	uint32_t n = 0;
++
++	while (at < end && n < max) {
++		out[n++] = sweet_log_ring[at & (SWEET_LOG_RING - 1)];
++		at++;
++	}
 +	return n;
 +}
