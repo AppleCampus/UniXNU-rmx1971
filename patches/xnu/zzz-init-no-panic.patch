@@ -1,0 +1,19 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1698,8 +1698,13 @@
+ proc_should_trigger_panic(proc_t p, int rv)
+ {
+ 	if (p == initproc) {
+-		/* Always panic for launchd */
+-		return true;
++		/* RMX1971: do not take the only console down with init. The exit
++		 * line (pid, signal, reason namespace/code) is already mirrored to
++		 * the USB ring by boot_progress_exit, and a panic here stops every
++		 * thread including the one that drains it -- which would leave the
++		 * board silent exactly when the answer is known. */
++		printf("RMX1971: init exited (pid 1), not panicking\n");
++		return false;
+ 	}
+ 
+ 	if (panic_on_crash_disabled) {
