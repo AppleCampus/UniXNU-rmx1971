@@ -1,0 +1,27 @@
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -760,6 +760,23 @@
+ 	bne		.
+ #endif /* !VMAPPLE */
+ 
++	/*
++	 * RMX1971: the Qualcomm bootloader hands the kernel a PSTATE.PAN that is
++	 * already set, and this build never touches PAN (no __ARM_PAN_AVAILABLE__),
++	 * so with SCTLR_EL1.SPAN clear every EL1 access to a user page takes a
++	 * level-3 permission fault (ESR 0x9600004f). arm_fast_fault sees a
++	 * writable PTE, returns success, and copyout retries the same store
++	 * forever -- the init exec never gets past its first copyout. Set SPAN so
++	 * exceptions stop setting PAN, then clear PAN, on every CPU that comes
++	 * through here.
++	 */
++	mrs		x0, SCTLR_EL1
++	orr		x0, x0, #(1 << 23)
++	msr		SCTLR_EL1, x0
++	isb		sy
++	.inst		0xd500409f			// msr pan, #0
++	isb		sy
++
+ #if (!CONFIG_KERNEL_INTEGRITY || (CONFIG_KERNEL_INTEGRITY && !defined(KERNEL_INTEGRITY_WT)))
+ 	/* Watchtower
+ 	 *
