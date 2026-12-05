@@ -13,7 +13,8 @@ zzz-sweet-hfs-rename-swap.patch
 zzz-boot-probe.patch
 # Size probe (experiment, temporary): links the same amount of dead text that HFS
 # adds, to tell whether the extra image size or the filesystem itself stops the boot.
-zzz-size-probe.patch
+# (size probe retired: it and the keys patch both rewrite the same
+#  bsd/conf/files lines, and the question it asked is answered.)
 # Root mount succeeded but the kernel locks before returning to bsd_init:
 # one line per step of the successful-root branch, plus the secure-root query,
 # so the last message on the panel names the step that never returned.
