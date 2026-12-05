@@ -70,6 +70,12 @@ volatile u32 rmx1971_usb_cm;
 volatile u32 rmx1971_usb_ts;
 volatile u32 rmx1971_usb_lg;
 volatile u32 rmx1971_usb_pm;
+/* GTXFIFOSIZ 0..2 as found at probe time. FIFO 0 feeds EP0 and demonstrably works;
+ * FIFO 1 and 2 belong to bulk IN and the notification endpoint and were never
+ * programmed, so their depth is the question. */
+volatile u32 rmx1971_usb_f0;
+volatile u32 rmx1971_usb_f1;
+volatile u32 rmx1971_usb_f2;
 
 /*
  * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c

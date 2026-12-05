@@ -182,6 +182,7 @@ extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_id,rmx1971_usb
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_okid,rmx1971_usb_okrst,rmx1971_usb_okrun;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_ep,rmx1971_usb_epst,rmx1971_usb_phy,rmx1971_usb_pll;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_tx,rmx1971_usb_cm,rmx1971_usb_ts,rmx1971_usb_lg,rmx1971_usb_pm;
+extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_f0,rmx1971_usb_f1,rmx1971_usb_f2;
 extern volatile uint32_t __attribute__((weak_import)) armcpu_smp_step[8],armcpu_smp_seen_mpidr[8],armcpu_smp_fail[8],armcpu_smp_sys[8][5],armcpu_boot_sys[5],armcpu_gic_stride,armcpu_gic_typer_probe[2];
 extern volatile int32_t __attribute__((weak_import)) armcpu_smp_psci_rc[8];
 extern volatile uint32_t __attribute__((weak_import)) armcpu_irq_phase,armcpu_irq_id,armcpu_quiesce_calls,armcpu_halt_calls;
@@ -419,8 +420,12 @@ static void draw(unsigned now) {
       // clocked and answering; ctl = GCTL, sts = DSTS, evt = GEVNTCOUNT, dctl = DCTL.
       // pll is QUSB2PHY_PLL_STATUS (0x1a0): bit0 CORE_READY is the PLL lock. Without the lock
       // the UTMI clock never reaches the core and endpoint configuration never leaves CMDACT.
-      snprintf(b,sizeof(b),"USB2 id=%08x sts=%08x phy=%08x pll=%08x dctl=%08x",
-        rmx1971_usb_id,rmx1971_usb_dsts,rmx1971_usb_phy,rmx1971_usb_pll,rmx1971_usb_dctl);
+      // f0/f1/f2 are GTXFIFOSIZ(0..2). FIFO 0 feeds EP0 and works, so it is the
+      // reference for what a programmed FIFO looks like on this core; FIFO 1 (bulk IN)
+      // and 2 (notification) have never been written and a zero depth there means an
+      // accepted transfer with no RAM behind it, which never completes.
+      snprintf(b,sizeof(b),"USB2 id=%08x sts=%08x f0=%08x f1=%08x f2=%08x",
+        rmx1971_usb_id,rmx1971_usb_dsts,rmx1971_usb_f0,rmx1971_usb_f1,rmx1971_usb_f2);
       line(28,b,0xff00ff88);
     }
     {

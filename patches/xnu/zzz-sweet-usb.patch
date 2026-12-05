@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1213 @@
+@@ -0,0 +1,1221 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -101,6 +101,11 @@ new file mode 100644
 + * from the host side: nothing arrives either way. */
 +extern volatile unsigned int rmx1971_usb_tx, rmx1971_usb_cm,
 +    rmx1971_usb_ts, rmx1971_usb_lg, rmx1971_usb_pm;
++/* GTXFIFOSIZ 0..2: EP0's FIFO works (the host reads descriptors), bulk IN uses
++ * FIFO 1 and the notification endpoint FIFO 2, and neither has ever been
++ * programmed. An IN endpoint with no FIFO depth accepts a transfer and never
++ * completes it, which is indistinguishable from a host that ignores the data. */
++extern volatile unsigned int rmx1971_usb_f0, rmx1971_usb_f1, rmx1971_usb_f2;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
@@ -233,6 +238,9 @@ new file mode 100644
 +	rmx1971_usb_evt = usb_rd(dwc, 0xc40c);         /* GEVNTCOUNT */
 +	rmx1971_usb_phy = usb_rd(dwc, 0xc200);         /* GUSB2PHYCFG */
 +	rmx1971_usb_dctl = usb_rd(dwc, 0xc704);        /* DCTL */
++	rmx1971_usb_f0 = usb_rd(dwc, 0xc300);          /* GTXFIFOSIZ(0) */
++	rmx1971_usb_f1 = usb_rd(dwc, 0xc304);          /* GTXFIFOSIZ(1) */
++	rmx1971_usb_f2 = usb_rd(dwc, 0xc308);          /* GTXFIFOSIZ(2) */
 +}
 +
 +void
