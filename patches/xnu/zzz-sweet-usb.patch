@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1289 @@
+@@ -0,0 +1,1316 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -106,7 +106,7 @@ new file mode 100644
 + * programmed. An IN endpoint with no FIFO depth accepts a transfer and never
 + * completes it, which is indistinguishable from a host that ignores the data. */
 +extern volatile unsigned int rmx1971_usb_f0, rmx1971_usb_f1, rmx1971_usb_f2;
-+extern volatile unsigned int rmx1971_usb_fa;
++extern volatile unsigned int rmx1971_usb_fa, rmx1971_usb_dt;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
@@ -548,6 +548,11 @@ new file mode 100644
 +	mbuf_t      txq[UD_TXQ];
 +	unsigned    txq_head, txq_count;
 +	bool        tx_busy;
++	/* DTR tells us a host actually opened the port. Without it every byte the
++	 * console produced between SET_CONFIG and the first open() was handed to a
++	 * tty nobody was reading, which is where the boot log kept going. */
++	bool        dtr;
++	bool        reread;         /* DTR rose: restart the ring from its oldest byte */
 +	uint64_t    rx_frames, tx_frames;
 +} ud;
 +
@@ -764,6 +769,17 @@ new file mode 100644
 +		if ((type & 0x80) != 0 && req == 0x21) {
 +			memcpy(data, line_coding, sizeof(line_coding));
 +			n = sizeof(line_coding);
++		} else if ((type & 0x80) == 0 && req == 0x22) {
++			/* SET_CONTROL_LINE_STATE: bit0 is DTR, and a host raises it when
++			 * it opens the port. Rising edge means "show me the log", so the
++			 * reader goes back to the oldest byte the ring still holds. */
++			uint8_t nd = (value & 1) ? 1 : 0;
++			if (nd && !ud.dtr) {
++				ud.reread = true;
++			}
++			ud.dtr = nd;
++			rmx1971_usb_dt = nd;
++			printf("SWEET USB: line state %04x (dtr %u)\n", value, nd);
 +		} else if ((type & 0x80) != 0) {
 +			ok = false;
 +		}
@@ -1160,10 +1176,21 @@ new file mode 100644
 +	for (;;) {
 +		ud_sleep_ms(20);
 +		rmx1971_usb_pm = rmx1971_usb_pm < 9 ? rmx1971_usb_pm + 1 : 9;
-+		rmx1971_usb_lg = (unsigned)(sweet_log_position() >> 13) > 9 ? 9
-+		    : (unsigned)(sweet_log_position() >> 13);
++		rmx1971_usb_lg = (unsigned)(sweet_log_position() >> 10) > 9 ? 9
++		    : (unsigned)(sweet_log_position() >> 10);
 +		if (!ud.configured || ud.tx_busy) {
 +			continue;
++		}
++		/* Hold everything until a host opens the port. Sending earlier only
++		 * feeds a tty nobody reads, and the read position moves past bytes
++		 * that cannot be recovered. */
++		if (!ud.dtr) {
++			continue;
++		}
++		if (ud.reread) {
++			uint64_t now = sweet_log_position();
++			ud.reread = false;
++			pos = now > 65536 ? now - 65536 : 0;
 +		}
 +		uint32_t n = sweet_log_copy(&pos, chunk, sizeof(chunk));
 +		if (n == 0) {
