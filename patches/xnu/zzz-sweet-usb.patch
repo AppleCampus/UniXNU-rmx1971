@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1565 @@
+@@ -0,0 +1,1564 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -1307,7 +1307,7 @@ new file mode 100644
 +		return;
 +	}
 +	if (ep == EP_TX && type == 1) {
-+		rmx1971_usb_cm = rmx1971_usb_cm < 9 ? rmx1971_usb_cm + 1 : 9;
++		rmx1971_usb_cm++;
 +		rmx1971_usb_ts = status;
 +		lck_mtx_lock(ud.lock);
 +		ud.tx_busy = false;
@@ -1397,9 +1397,8 @@ new file mode 100644
 +	uint64_t pos = end > 65536 ? end - 65536 : 0;
 +	for (;;) {
 +		ud_sleep_ms(20);
-+		rmx1971_usb_pm = rmx1971_usb_pm < 9 ? rmx1971_usb_pm + 1 : 9;
-+		rmx1971_usb_lg = (unsigned)(sweet_log_position() >> 10) > 9 ? 9
-+		    : (unsigned)(sweet_log_position() >> 10);
++		rmx1971_usb_pm++;
++		rmx1971_usb_lg = (unsigned)(sweet_log_position() >> 10);
 +		if (++beats >= 250) {           /* ~5 s at the 20 ms cadence */
 +			char hb[64];
 +			beats = 0;
@@ -1452,7 +1451,7 @@ new file mode 100644
 +		if (ud_start_trb(EP_TX, UD_TRB_TX, UD_TX, n, TRBCTL_NORMAL) != 0) {
 +			ud.tx_busy = false;
 +		} else {
-+			rmx1971_usb_tx = rmx1971_usb_tx < 9 ? rmx1971_usb_tx + 1 : 9;
++			rmx1971_usb_tx++;
 +		}
 +	}
 +}

@@ -737,21 +737,19 @@ void boot_progress_putc(char c) {
   if (!started && !state.frozen && c=='\n' && now!=last_draw) draw(now);
   release();
 }
+// Everything the panel records also goes out the USB console, with a '#' prefix.
+// The kernel console stops producing at lockdown, so these lines are the only
+// running account of bsd_init, the exec path and the process exits -- and unlike
+// the panel's six history rows, the ring keeps the whole run.
+static void bp_usb_line(const char *s) {
+  extern void rmx1971_usb_log_char(char) __attribute__((weak));
+  if(!rmx1971_usb_log_char)return;
+  rmx1971_usb_log_char('#');rmx1971_usb_log_char(' ');
+  for(;*s;++s)rmx1971_usb_log_char(*s);
+  rmx1971_usb_log_char('\n');
+}
 void boot_progress_stage(const char *text) {
-  // Mirror to the USB console. The kernel console goes quiet at lockdown -- the
-  // ring stops receiving at all -- so these lines are the only running account of
-  // what bsd_init and the process machinery are doing. The panel keeps six of
-  // them; the ring keeps the whole run.
-  {
-    extern void rmx1971_usb_log_char(char) __attribute__((weak));
-    if (rmx1971_usb_log_char) {
-      const char *p;
-      rmx1971_usb_log_char('#');
-      rmx1971_usb_log_char(' ');
-      for (p = text; *p; ++p) rmx1971_usb_log_char(*p);
-      rmx1971_usb_log_char('\n');
-    }
-  }
+  bp_usb_line(text);
   if (!enabled || !take()) return;
   unsigned now=seconds();
   char stamped[BP_COLS], name[32]={0};
@@ -773,6 +771,11 @@ void boot_progress_stage_now(const char *text) {
   boot_progress_refresh_now();
 }
 void boot_progress_process_stage(int pid,const char *name,const char *text) {
+  {
+    char line[256];
+    snprintf(line,sizeof(line),"target pid=%d %.24s %.200s",pid,name,text);
+    bp_usb_line(line);
+  }
   if(!enabled || !take())return;
   char stamped[BP_COLS];unsigned now=seconds();
   if(!strncmp(text,"exec process signature",22))census_note(name,0);
@@ -782,6 +785,12 @@ void boot_progress_process_stage(int pid,const char *name,const char *text) {
   release();
 }
 void boot_progress_exit(int pid,const char *name,int status,unsigned ns,uint64_t code) {
+  {
+    char line[160];
+    snprintf(line,sizeof(line),"exit pid=%d %.24s status=%d ns=%u code=%llx",
+      pid,name?name:"",status,ns,(unsigned long long)code);
+    bp_usb_line(line);
+  }
   if(!enabled)return;
   census_note(name,1);
   if(name && !strcmp(name,"xpcproxy") && pid==proc_selfpid())xpc_fail_note(status,ns,code);
