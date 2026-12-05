@@ -35,3 +35,7 @@ zzz-sweet-usb.patch
 # level-3 permission fault that arm_fast_fault answers with success -> a retry
 # loop. Set SCTLR_EL1.SPAN and clear PAN at kernel entry, on every CPU.
 zzz-pan.patch
+# Init death: proc_should_trigger_panic() panics for initproc, and a panic stops
+# every thread -- including the one draining the USB console -- exactly when the
+# exit reason we want is known. Print it and carry on instead.
+zzz-init-no-panic.patch
