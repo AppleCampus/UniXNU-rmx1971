@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1221 @@
+@@ -0,0 +1,1289 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -106,11 +106,74 @@ new file mode 100644
 + * programmed. An IN endpoint with no FIFO depth accepts a transfer and never
 + * completes it, which is indistinguishable from a host that ignores the data. */
 +extern volatile unsigned int rmx1971_usb_f0, rmx1971_usb_f1, rmx1971_usb_f2;
++extern volatile unsigned int rmx1971_usb_fa;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
 +#define CBCR_CFG_NOC_AXI        0x0502c
 +
++
++
++static uint32_t usb_rd(vm_offset_t base, uint32_t off);
++static void usb_wr(vm_offset_t base, uint32_t off, uint32_t v);
++
++/*
++ * TX FIFO RAM for the two IN endpoints that are not EP0.
++ *
++ * GTXFIFOSIZ(n) packs the FIFO's start address and depth, both in units of the
++ * core's master bus width (MDWIDTH, GHWPARAMS0 bits[15:8] in bits). EP0's FIFO 0
++ * demonstrably works -- the host reads our descriptors -- but FIFO 1 (bulk IN) and
++ * FIFO 2 (notification) are only what a core soft reset left behind, and an IN
++ * endpoint whose FIFO depth is zero accepts a transfer and then never completes it.
++ * That failure is invisible from both ends: every endpoint command reports success
++ * while the host receives nothing, forever.
++ *
++ * Allocate only when FIFO 1 is actually empty, and place the new FIFOs after FIFO 0
++ * so EP0's allocation is untouched. If the total would exceed the RAM1 depth the
++ * write is skipped rather than corrupting neighbouring FIFOs; fa records which of
++ * the three happened.
++ */
++static void
++usb_tx_fifo_setup(vm_offset_t dwc)
++{
++	uint32_t hw0 = usb_rd(dwc, 0xc140);            /* GHWPARAMS0 */
++	uint32_t hw7 = usb_rd(dwc, 0xc15c);            /* GHWPARAMS7: RAM1 depth */
++	uint32_t mdw = ((hw0 >> 8) & 0xff) >> 3;       /* bytes per bus word */
++	uint32_t ram = hw7 & 0xffff;                   /* total FIFO RAM, same units */
++	uint32_t f0 = usb_rd(dwc, 0xc300);
++	uint32_t d0 = f0 & 0xffff;                     /* FIFO 0 depth */
++	uint32_t s0 = (f0 >> 16) & 0xffff;             /* FIFO 0 start */
++	uint32_t need1, need2, start;
++
++	if (mdw == 0) {
++		mdw = 8;
++	}
++	/* Two packets of 512 for bulk, one of 64 for the notification endpoint, plus
++	 * the per-packet bookkeeping word the databook asks for. */
++	need1 = 2 * ((512 + mdw) / mdw + 1) + 1;
++	need2 = (64 + mdw) / mdw + 2;
++
++	rmx1971_usb_f0 = f0;
++	rmx1971_usb_f1 = usb_rd(dwc, 0xc304);
++	rmx1971_usb_f2 = usb_rd(dwc, 0xc308);
++
++	if ((rmx1971_usb_f1 & 0xffff) != 0) {
++		rmx1971_usb_fa = 0;                     /* already has RAM; leave it alone */
++		return;
++	}
++	if (ram == 0 || d0 == 0) {
++		rmx1971_usb_fa = 2;                     /* cannot place it safely */
++		return;
++	}
++	start = s0 + d0;
++	if (start + need1 + need2 > ram) {
++		rmx1971_usb_fa = 2;
++		return;
++	}
++	usb_wr(dwc, 0xc304, (start << 16) | need1);
++	usb_wr(dwc, 0xc308, ((start + need1) << 16) | need2);
++	rmx1971_usb_fa = 1;
++}
 +
 +static void
 +usb_stage(unsigned step, const char *text)
@@ -1210,6 +1273,11 @@ new file mode 100644
 +	printf("SWEET USB: reset %s after %d ms, GCTL 0x%08x->0x%08x DCTL 0x%08x "
 +	    "GSTS 0x%08x DCFG 0x%08x\n", reset_ok ? "done" : "skipped", i, gctl0,
 +	    dwc_rd(GCTL), dwc_rd(DCTL), dwc_rd(0xc118), dwc_rd(DCFG));
++
++	/* FIFO RAM has to exist before DEPCFG names a FIFO number. */
++	usb_tx_fifo_setup(dwc);
++	usb_stage(7, rmx1971_usb_fa == 1 ? "usb: tx fifo allocated"
++	    : (rmx1971_usb_fa == 2 ? "usb: tx fifo NO ROOM" : "usb: tx fifo as found"));
 +
 +	dwc_wr(GEVNTADRLO, (uint32_t)(ud.dma_pa + UD_EVT));
 +	dwc_wr(GEVNTADRHI, (uint32_t)((ud.dma_pa + UD_EVT) >> 32));

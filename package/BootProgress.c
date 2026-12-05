@@ -183,6 +183,7 @@ extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_okid,rmx1971_u
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_ep,rmx1971_usb_epst,rmx1971_usb_phy,rmx1971_usb_pll;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_tx,rmx1971_usb_cm,rmx1971_usb_ts,rmx1971_usb_lg,rmx1971_usb_pm;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_f0,rmx1971_usb_f1,rmx1971_usb_f2;
+extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_fa;
 extern volatile uint32_t __attribute__((weak_import)) armcpu_smp_step[8],armcpu_smp_seen_mpidr[8],armcpu_smp_fail[8],armcpu_smp_sys[8][5],armcpu_boot_sys[5],armcpu_gic_stride,armcpu_gic_typer_probe[2];
 extern volatile int32_t __attribute__((weak_import)) armcpu_smp_psci_rc[8];
 extern volatile uint32_t __attribute__((weak_import)) armcpu_irq_phase,armcpu_irq_id,armcpu_quiesce_calls,armcpu_halt_calls;
@@ -412,9 +413,11 @@ static void draw(unsigned now) {
       // tx = transfers the core accepted, cm = completions returned, ts = last completion status.
       // pm 0 means the thread never ran; lg 0 means the ring never received a byte; tx 0 means the
       // pump had nothing or never submitted; tx>0 with cm 0 means the core swallowed the command.
-      snprintf(b,sizeof(b),"USB s=%u ep=%u st=%u pm=%u lg=%u tx=%u cm=%u ts=%u",
+      // fa: 0 = bulk IN's FIFO already had RAM, 1 = it was allocated this boot,
+      // 2 = refused because it would not fit in RAM1.
+      snprintf(b,sizeof(b),"USB s=%u ep=%u st=%u pm=%u lg=%u tx=%u cm=%u ts=%u fa=%u",
         rmx1971_usb_step,rmx1971_usb_ep,rmx1971_usb_epst,rmx1971_usb_pm,
-        rmx1971_usb_lg,rmx1971_usb_tx,rmx1971_usb_cm,rmx1971_usb_ts);
+        rmx1971_usb_lg,rmx1971_usb_tx,rmx1971_usb_cm,rmx1971_usb_ts,rmx1971_usb_fa);
       line(29,b,0xff00ff88);
       // row 28: the controller, once mapped. id is GSNPSID and a 5533xxxx proves the block is
       // clocked and answering; ctl = GCTL, sts = DSTS, evt = GEVNTCOUNT, dctl = DCTL.

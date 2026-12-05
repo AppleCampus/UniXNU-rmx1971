@@ -76,6 +76,9 @@ volatile u32 rmx1971_usb_pm;
 volatile u32 rmx1971_usb_f0;
 volatile u32 rmx1971_usb_f1;
 volatile u32 rmx1971_usb_f2;
+/* 0 = FIFO 1 already had RAM and was left alone, 1 = allocated, 2 = refused
+ * because it would not fit in RAM1. */
+volatile u32 rmx1971_usb_fa;
 
 /*
  * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c
