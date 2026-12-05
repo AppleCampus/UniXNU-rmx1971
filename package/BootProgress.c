@@ -749,6 +749,12 @@ static void bp_usb_line(const char *s) {
   rmx1971_usb_log_char('\n');
 }
 void boot_progress_stage(const char *text) {
+  {
+    /* Remember the thread that runs the init exec, so the host can dump its
+     * kernel stack when the boot stops there (sweet_usb.c owns the K command). */
+    extern void rmx1971_boot_thread_note(const char *) __attribute__((weak));
+    if (rmx1971_boot_thread_note) rmx1971_boot_thread_note(text);
+  }
   bp_usb_line(text);
   if (!enabled || !take()) return;
   unsigned now=seconds();
