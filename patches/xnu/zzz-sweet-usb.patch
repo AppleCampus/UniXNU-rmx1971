@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1570 @@
+@@ -0,0 +1,1565 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -151,10 +151,8 @@ new file mode 100644
 + *   S                the same counters the panel shows
 + *   R<off>,<len>     console ring, offset from its oldest byte (read-only)
 + *   M<addr>,<len>    kernel virtual memory, page-checked first, max 256 bytes
-+ *   K                panic on request (proves the panic path end to end)
 + */
 +extern uint32_t sweet_log_peek(uint64_t off, char *out, uint32_t max);
-+extern void panic(const char *fmt, ...);
 +
 +static char ud_cmd[80];
 +static unsigned ud_cmd_n;
@@ -252,6 +250,7 @@ new file mode 100644
 +			line[n++] = hex[b >> 4];
 +			line[n++] = hex[b & 0xf];
 +		}
++		line[n] = 0;
 +		ud_out(line);
 +	}
 +}
@@ -270,7 +269,7 @@ new file mode 100644
 +	}
 +	switch (*p) {
 +	case 'H':
-+		ud_out("H S status | R<off>,<len> ring | M<addr>,<len> memory | K panic");
++		ud_out("H S status | R<off>,<len> ring | M<addr>,<len> memory");
 +		break;
 +	case 'S':
 +		snprintf(line, sizeof(line),
@@ -310,10 +309,6 @@ new file mode 100644
 +		ud_cmd_dump(addr, len);
 +		break;
 +	}
-+	case 'K':
-+		ud_out("K panicking now");
-+		panic("rmx1971: panic requested from the console");
-+		break;
 +	case 0:
 +		break;
 +	default:
