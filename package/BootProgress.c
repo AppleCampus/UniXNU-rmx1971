@@ -738,6 +738,20 @@ void boot_progress_putc(char c) {
   release();
 }
 void boot_progress_stage(const char *text) {
+  // Mirror to the USB console. The kernel console goes quiet at lockdown -- the
+  // ring stops receiving at all -- so these lines are the only running account of
+  // what bsd_init and the process machinery are doing. The panel keeps six of
+  // them; the ring keeps the whole run.
+  {
+    extern void rmx1971_usb_log_char(char) __attribute__((weak));
+    if (rmx1971_usb_log_char) {
+      const char *p;
+      rmx1971_usb_log_char('#');
+      rmx1971_usb_log_char(' ');
+      for (p = text; *p; ++p) rmx1971_usb_log_char(*p);
+      rmx1971_usb_log_char('\n');
+    }
+  }
   if (!enabled || !take()) return;
   unsigned now=seconds();
   char stamped[BP_COLS], name[32]={0};
