@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1200 @@
+@@ -0,0 +1,1213 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -95,6 +95,12 @@ new file mode 100644
 +extern volatile unsigned int rmx1971_usb_okid, rmx1971_usb_okrst, rmx1971_usb_okrun;
 +extern volatile unsigned int rmx1971_usb_ep, rmx1971_usb_epst;
 +extern volatile unsigned int rmx1971_usb_phy, rmx1971_usb_pll;
++/* Counters for the console path. The panel can say whether the endpoint commands
++ * succeeded, but not whether the log pump ever got anything to send or whether the
++ * completion came back, and those are three different failures that look identical
++ * from the host side: nothing arrives either way. */
++extern volatile unsigned int rmx1971_usb_tx, rmx1971_usb_cm,
++    rmx1971_usb_ts, rmx1971_usb_lg, rmx1971_usb_pm;
 +
 +#define CBCR_MASTER             0x0f00c
 +#define CBCR_MOCK_UTMI          0x0f014
@@ -993,6 +999,8 @@ new file mode 100644
 +		return;
 +	}
 +	if (ep == EP_TX && type == 1) {
++		rmx1971_usb_cm = rmx1971_usb_cm < 9 ? rmx1971_usb_cm + 1 : 9;
++		rmx1971_usb_ts = status;
 +		lck_mtx_lock(ud.lock);
 +		ud.tx_busy = false;
 +		ud_tx_kick_locked();
@@ -1080,6 +1088,9 @@ new file mode 100644
 +	uint64_t pos = end > 65536 ? end - 65536 : 0;
 +	for (;;) {
 +		ud_sleep_ms(20);
++		rmx1971_usb_pm = rmx1971_usb_pm < 9 ? rmx1971_usb_pm + 1 : 9;
++		rmx1971_usb_lg = (unsigned)(sweet_log_position() >> 13) > 9 ? 9
++		    : (unsigned)(sweet_log_position() >> 13);
 +		if (!ud.configured || ud.tx_busy) {
 +			continue;
 +		}
@@ -1093,6 +1104,8 @@ new file mode 100644
 +		 * coming, which is how the pump can die silently. Hand it back. */
 +		if (ud_start_trb(EP_TX, UD_TRB_TX, UD_TX, n, TRBCTL_NORMAL) != 0) {
 +			ud.tx_busy = false;
++		} else {
++			rmx1971_usb_tx = rmx1971_usb_tx < 9 ? rmx1971_usb_tx + 1 : 9;
 +		}
 +	}
 +}

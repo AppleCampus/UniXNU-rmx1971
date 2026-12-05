@@ -181,6 +181,7 @@ extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_pwr,rmx1971_us
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_id,rmx1971_usb_ctl,rmx1971_usb_evt,rmx1971_usb_dctl;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_okid,rmx1971_usb_okrst,rmx1971_usb_okrun;
 extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_ep,rmx1971_usb_epst,rmx1971_usb_phy,rmx1971_usb_pll;
+extern volatile uint32_t __attribute__((weak_import)) rmx1971_usb_tx,rmx1971_usb_cm,rmx1971_usb_ts,rmx1971_usb_lg,rmx1971_usb_pm;
 extern volatile uint32_t __attribute__((weak_import)) armcpu_smp_step[8],armcpu_smp_seen_mpidr[8],armcpu_smp_fail[8],armcpu_smp_sys[8][5],armcpu_boot_sys[5],armcpu_gic_stride,armcpu_gic_typer_probe[2];
 extern volatile int32_t __attribute__((weak_import)) armcpu_smp_psci_rc[8];
 extern volatile uint32_t __attribute__((weak_import)) armcpu_irq_phase,armcpu_irq_id,armcpu_quiesce_calls,armcpu_halt_calls;
@@ -405,9 +406,14 @@ static void draw(unsigned now) {
       // DSTS.DevCtrlHlt dropped. ep/st name the endpoint command that stopped the bring-up and
       // the status nibble the core returned: ep 9 = DEPSTARTCFG, 17 = SETEPCONFIG on ep0 OUT,
       // 33 = the IN side; st 15 means the command never cleared CMDACT.
-      snprintf(b,sizeof(b),"USB s=%u id=%u rst=%u run=%u ep=%u st=%u",
-        rmx1971_usb_step,rmx1971_usb_okid,rmx1971_usb_okrst,rmx1971_usb_okrun,
-        rmx1971_usb_ep,rmx1971_usb_epst);
+      // id/rst/run have been confirmed twice; the console path is what is unproven, so they give
+      // their room to five counters: pm = pump iterations, lg = ring content in 8 KiB units,
+      // tx = transfers the core accepted, cm = completions returned, ts = last completion status.
+      // pm 0 means the thread never ran; lg 0 means the ring never received a byte; tx 0 means the
+      // pump had nothing or never submitted; tx>0 with cm 0 means the core swallowed the command.
+      snprintf(b,sizeof(b),"USB s=%u ep=%u st=%u pm=%u lg=%u tx=%u cm=%u ts=%u",
+        rmx1971_usb_step,rmx1971_usb_ep,rmx1971_usb_epst,rmx1971_usb_pm,
+        rmx1971_usb_lg,rmx1971_usb_tx,rmx1971_usb_cm,rmx1971_usb_ts);
       line(29,b,0xff00ff88);
       // row 28: the controller, once mapped. id is GSNPSID and a 5533xxxx proves the block is
       // clocked and answering; ctl = GCTL, sts = DSTS, evt = GEVNTCOUNT, dctl = DCTL.

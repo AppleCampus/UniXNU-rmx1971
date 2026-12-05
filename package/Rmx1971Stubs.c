@@ -60,6 +60,16 @@ volatile u32 rmx1971_usb_okrun;
 volatile u32 rmx1971_usb_ep;
 volatile u32 rmx1971_usb_epst;
 volatile u32 rmx1971_usb_phy;
+/* Console path: pm = pump iterations (is the thread alive), lg = ring content in
+ * 8 KiB units (has the console text ever been written), tx = transfers the core
+ * accepted, cm = completions that came back, ts = the last of those status
+ * nibbles. A host that sees nothing cannot tell these apart, which is the point
+ * of putting them on the panel. */
+volatile u32 rmx1971_usb_tx;
+volatile u32 rmx1971_usb_cm;
+volatile u32 rmx1971_usb_ts;
+volatile u32 rmx1971_usb_lg;
+volatile u32 rmx1971_usb_pm;
 
 /*
  * rmx1971_usb_log_char() used to be a stub here. It is now real: bsd/dev/sweet_log.c
