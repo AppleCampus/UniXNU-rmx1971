@@ -36,7 +36,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/sweet_usb.c
-@@ -0,0 +1,1564 @@
+@@ -0,0 +1,1632 @@
 +/*
 + * SWEET: USB bring-up, step 1 - read-only state probe.
 + *
@@ -216,6 +216,56 @@ new file mode 100644
 +	return v;
 +}
 +
++/* The thread that runs load_init_program, remembered so the host can ask where it
++ * stopped. bsdinit_task names each step through boot_progress_stage before it
++ * execs, so the note is taken on the thread that later blocks or spins there. */
++void *rmx1971_boot_thread;
++void
++rmx1971_boot_thread_note(const char *text)
++{
++	if (text == NULL) {
++		return;
++	}
++	if (!strncmp(text, "bsd_init", 8) || !strncmp(text, "load_init", 9)) {
++		rmx1971_boot_thread = current_thread();
++	}
++}
++
++static void
++ud_stack(uint64_t addr, uint64_t len)
++{
++	static const char hex[] = "0123456789abcdef";
++	char line[80];
++	uint64_t i;
++	unsigned k;
++
++	for (i = 0; i + 24 <= len; i += 24) {
++		unsigned n = 0;
++		/* An unmapped word faults with no recovery here, so stop at the edge
++		 * of the stack instead of trusting len. */
++		if (pmap_find_phys(kernel_pmap, (addr64_t)(addr + i)) == 0 ||
++		    pmap_find_phys(kernel_pmap, (addr64_t)(addr + i + 23)) == 0) {
++			break;
++		}
++		line[n++] = 'P';
++		line[n++] = ' ';
++		for (k = 0; k < 4; k++) {
++			line[n++] = hex[(i >> (12 - 4 * k)) & 0xf];
++		}
++		line[n++] = ':';
++		for (k = 0; k < 3; k++) {
++			uint64_t v = *(const uint64_t *)(uint64_t)(addr + i + 8 * k);
++			int s;
++			line[n++] = ' ';
++			for (s = 60; s >= 0; s -= 4) {
++				line[n++] = hex[(v >> s) & 0xf];
++			}
++		}
++		line[n] = 0;
++		ud_out(line);
++	}
++}
++
 +static void
 +ud_cmd_dump(uint64_t addr, uint64_t len)
 +{
@@ -269,7 +319,7 @@ new file mode 100644
 +	}
 +	switch (*p) {
 +	case 'H':
-+		ud_out("H S status | R<off>,<len> ring | M<addr>,<len> memory");
++		ud_out("H S status | R<off>,<len> ring | M<addr>,<len> memory | K boot stack");
 +		break;
 +	case 'S':
 +		snprintf(line, sizeof(line),
@@ -307,6 +357,24 @@ new file mode 100644
 +		}
 +		len = ud_num(&p);
 +		ud_cmd_dump(addr, len);
++		break;
++	}
++	case 'K': {
++		thread_t t = (thread_t)rmx1971_boot_thread;
++		uint64_t base, top;
++
++		if (t == NULL) {
++			ud_out("E no boot thread noted");
++			break;
++		}
++		base = (uint64_t)t->kernel_stack;
++		top = base + (uint64_t)kernel_stack_size;
++		snprintf(line, sizeof(line), "K th=%lx st=%d ev=%lx ksp=%lx",
++		    (unsigned long)t, t->state, (unsigned long)t->wait_event,
++		    (unsigned long)base);
++		ud_out(line);
++		ud_stack(top - 2048, 2048);	/* newest frames, next to the switch point */
++		ud_stack(base, 512);		/* in case kernel_stack is the base */
 +		break;
 +	}
 +	case 0:
