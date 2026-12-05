@@ -137,6 +137,16 @@ kernel_args = [
   "armcpu-timer-intid=19",
   "sheng-pmgr=2",
   "amfi_get_out_of_my_way=1",
+  # The kernel is built with XNU_TARGET_OS_OSX while the userland is iPadOS, so every
+  # iOS-platform binary looks alien: process_signature() refuses it with
+  # OS_REASON_EXEC / EXIT_REASON_WRONG_PLATFORM (namespace 9, code 0xe) + SIGKILL
+  # unless the binary carries com.apple.private.security.no-sandbox. This tunable
+  # (kern_exec.c:201, DEBUG/DEVELOPMENT builds) is the sanctioned way past that check
+  # for exactly this situation, and init is exec'd with no spawn attributes at all.
+  "unentitled_ios_sim_launch=1",
+  # Signature enforcement switches, in case the no-entitlement AMFI stub still refuses.
+  "cs_enforcement_disable=1",
+  "cs_library_val_enable=0",
   # Root on the internal UFS. rd=ufsroot0 is what makes IOFindBSDRoot call the board's
   # driver instead of waiting for an IOMedia to appear; ufsroot= names the GPT partition
   # it should expose (userdata, LUN0 entry 14 at LBA 0x198900 on this unit).
