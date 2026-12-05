@@ -31,8 +31,8 @@ ABL → boot.img (U-Boot) → FAT32 ESP on vm-system
 | XNU entry | Working | 8 CPUs, 19.2 MHz counter, kernel console on the panel |
 | Root device | Working | HFS+ root mounted read-only; `bsd_init` runs to completion |
 | Kernel → userland | In progress | `/sbin/launchd` is exec'd, then SIGKILLed by a MAC policy check |
-| USB gadget | Working | DWC3 device mode; enumerates as CDC-ECM (Linux host verified) |
-| Serial console | In progress | 64 KiB ring behind `boot_progress_putc`, drained over the gadget |
+| USB gadget | Working | DWC3 device mode, **high speed (480 Mbit/s)**, CDC-ACM |
+| Serial console | In progress | host binds `ttyACM0` and the class requests are answered; bytes not flowing yet |
 | Volume keys | Working | TLMM gpio 24 / 92, active low; menu navigation via `button-kbd` |
 
 ## Flash
@@ -157,7 +157,12 @@ LBAs that matter, read from the device with `part list`, in 4 KiB units:
   from the qusb2-v2 table, PIPE clock comes from UTMI
   (`qcom,select-utmi-as-pipe-clk`), and the controller needs
   `DCTL.RUN_STOP = BIT(31)` — writing bit 0 leaves it halted with no D+ pull-up.
-  It enumerates at full speed today; `DSTS.ConnectSpeed` still reads 4.
+  Two encodings here cost a flash cycle each and are worth writing down:
+  `DCFG.DevSpd` is 0 = high speed, 1 = **full speed forced, no chirp**, 4 = super
+  speed — writing 1 pins the link at 12 Mbit/s while everything else looks
+  healthy. And a bulk endpoint's max packet follows the negotiated speed: 512 at
+  high speed, 64 at full speed; the host silently rewrites a mismatched value and
+  the two sides then disagree.
 - **No UART**: every experiment is compiled into the image, and the kernel's
   diagnostics go to the framebuffer (`boot-progress=2`). The panel shows CPU,
   memory, clock, SMP state and the current kernel stage; `stage:` plus the PC
@@ -183,8 +188,10 @@ LBAs that matter, read from the device with `part list`, in 4 KiB units:
 
 ## Next
 
-1. Get the console out of the device and into a terminal: CDC-ACM on the gadget,
-   then read it from any host with a UART-less `cat /dev/ttyACM0`.
+1. Finish the console: `ttyACM0` appears and the endpoint commands succeed, but
+   no bytes reach the host yet. Next is to instrument the pump itself -- whether
+   a transfer was submitted at all, and whether its completion arrives -- instead
+   of inferring it from the endpoint status.
 2. Feed the console with the real kernel log — the ring is in place, but only
    `boot_progress_putc` writes to it today.
 3. Unblock pid 1. `launchd` is exec'd and then killed: the panel reports
