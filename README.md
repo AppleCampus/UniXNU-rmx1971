@@ -30,9 +30,9 @@ ABL → boot.img (U-Boot) → FAT32 ESP on vm-system
 | `UniXNU.efi` | Working | menu drawn on the panel, reads `unixnu.toml` |
 | XNU entry | Working | 8 CPUs, 19.2 MHz counter, kernel console on the panel |
 | Root device | Working | HFS+ root mounted read-only; `bsd_init` runs to completion |
-| Kernel → userland | In progress | `/sbin/launchd` is exec'd, then SIGKILLed by a MAC policy check |
+| Kernel → userland | In progress | `load_init_program` never reached `exec`: the first `copyout` of the exec path retried forever. The bootloader leaves `PSTATE.PAN` set and this build has no PAN support, so every EL1 access to a user page takes a level-3 permission fault that `arm_fast_fault` answers with success. Fixed at kernel entry (`patches/xnu/zzz-pan.patch`); device verification pending |
 | USB gadget | Working | DWC3 device mode, **high speed (480 Mbit/s)**, CDC-ACM |
-| Serial console | In progress | host binds `ttyACM0` and the class requests are answered; bytes not flowing yet |
+| Serial console | Working | CDC-ACM, 64 KiB ring replayed on open, plus a host→device command channel (`H`, `S`, `R<off>,<len>`, `M<addr>,<len>`, `K`) |
 | Volume keys | Working | TLMM gpio 24 / 92, active low; menu navigation via `button-kbd` |
 
 ## Flash
@@ -149,8 +149,11 @@ LBAs that matter, read from the device with `part list`, in 4 KiB units:
 - **Storage**: UFS clock gate `137` is missing from the sdm670 table in U-Boot;
   the XNU root driver is read-only and probed from `vfs_mountroot()`. See
   [docs/bringup/ufs-root.md](docs/bringup/ufs-root.md).
-- **USB console**: the gadget presents itself as a serial port and streams the
-  kernel console ring. `boot_progress_putc()` already forwards every character to
+- **USB console**: the gadget presents itself as a serial port, streams the
+  kernel console ring, and answers a small command channel from the host
+  (`H` help, `S` pump status, `R<off>,<len>` ring, `M<addr>,<len>` kernel memory,
+  `K` boot-thread stack). The channel is what turned the last two dead ends into
+  measurements instead of guesses. `boot_progress_putc()` already forwards every character to
   `rmx1971_usb_log_char()`, so the panel and the host see the same bytes. The
   ring is 64 KiB and the reader starts at its oldest byte, which means a port
   opened after boot still shows the boot. Device side: QUSB2 PHY is brought up
@@ -188,19 +191,26 @@ LBAs that matter, read from the device with `part list`, in 4 KiB units:
 
 ## Next
 
-1. Finish the console: `ttyACM0` appears and the endpoint commands succeed, but
-   no bytes reach the host yet. Next is to instrument the pump itself -- whether
-   a transfer was submitted at all, and whether its completion arrives -- instead
-   of inferring it from the endpoint status.
-2. Feed the console with the real kernel log — the ring is in place, but only
-   `boot_progress_putc` writes to it today.
-3. Unblock pid 1. `launchd` is exec'd and then killed: the panel reports
-   `MAC POLICY REFUSED` followed by `unexpected SIGKILL of launchd`. That is a
-   code-signing policy check, not a filesystem problem, and it is the last thing
-   between this port and a running userland.
-4. High speed. The gadget enumerates at full speed with `maximum-speed =
-   "high-speed"` in the dts and `DCFG.DevSpd = 1`, so the HS chirp is not
-   happening — worth chasing only after the console works.
+1. Unblock pid 1. `bsd_init` completes and `load_init_program` runs, but the exec
+   never starts: its first `copyout` -- `/sbin/launchd` into a freshly allocated
+   argument page -- faults instead of writing. The bootloader hands the kernel a
+   `PSTATE.PAN` that is already set, the kernel is built without PAN support (no
+   `msr pan` instruction exists anywhere in it), and `SCTLR_EL1.SPAN` is clear, so
+   the fault is a level-3 permission fault. `arm_fast_fault` sees a writable PTE,
+   returns success, and `copyout` retries the same store forever: the thread stays
+   runnable, its stack keeps changing, and nothing is printed. `zzz-pan.patch`
+   sets `SPAN` and clears `PAN` in `common_start`, which every CPU runs through.
+   The payload's kernel arguments also gain `unentitled_ios_sim_launch=1`, the
+   sanctioned way past `process_signature()`'s wrong-platform check for an iOS
+   binary on a `XNU_TARGET_OS_OSX` kernel. Verification is the next flash: the log
+   should gain `exec load_machfile enter`, then a `target pid=` or `exit pid=`.
+2. Keep the console across init death. `proc_should_trigger_panic()` panics for
+   `initproc`, and a panic stops the only thread that drains the USB ring --
+   exactly when the exit reason has just been written into it.
+   `zzz-init-no-panic.patch` prints and carries on instead.
+3. Then the userland itself: whether the read-only HFS+ root carries a matching
+   `dyld_shared_cache_arm64` (the profile is the arm64 iPad7,1 restore image, so
+   there is no PAC problem), and what launchd does with no entitlements granted.
 
 ## License
 
