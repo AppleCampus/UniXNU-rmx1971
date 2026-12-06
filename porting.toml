@@ -11,7 +11,7 @@ schema_version = 1
 name = "rmx1971"
 soc = "SDM710"
 os_profile = "ipados-17.7.11-21H461"
-summary = "Realme 5 Pro running the UniXNU source kernel through its own U-Boot UEFI: boot chain, entry, MMU, timer, PSCI, platform expert and the boot-progress console work on hardware; bsd_init completes and execs /sbin/launchd, which a code-signing policy kills before it runs; the USB gadget enumerates at high speed as a CDC-ACM serial port."
+summary = "Realme 5 Pro running the UniXNU source kernel through its own U-Boot UEFI: boot chain, entry, MMU, timer, PSCI, platform expert and the boot-progress console work on hardware; bsd_init completes and the exec of /sbin/launchd is reached, where a page-permission loop -- PAN left set by the bootloader while the kernel was built without PAN support -- stopped it inside the first copyout, fixed at kernel entry and awaiting device verification; the USB gadget enumerates at high speed as a CDC-ACM serial port that also carries a host-to-device command channel."
 
 [[area]]
 id = "configuration"
@@ -434,6 +434,8 @@ configuration = [
   "U-Boot: four environments (main, probe, diag, usb) are separate builds because CONFIG_ENV_DEFAULT_ENV_TEXT_FILE is compiled in.",
   "Console: boot_progress_putc() forwards every character to a 64 KiB ring, which a kernel thread drains into bulk IN on endpoint 0x81. The reader starts at the oldest byte the ring still holds, so a port opened after boot still shows the boot.",
   "Gadget: CDC-ACM, so Windows binds usbser.sys and any Linux host gets /dev/ttyACM0 without a driver.",
+  "Command channel: the same tty takes one-line commands back from the host -- H help, S pump state, R<off>,<len> a ring peek, M<addr>,<len> kernel memory (256 B, both ends checked against kernel_pmap), K the init thread's kernel stack (2 KiB below the stack top plus 512 B at its base, each line checked before it is read).",
+  "Symbolication: the CI kernel keeps its 133 k-entry LC_SYMTAB and the payload loads it at its link address (slide 0), so an address read off the device resolves with no offset arithmetic.",
 ]
 procedure = [
   "Read the stage line and the eight PC samples, then resolve a PC against the kernel's LC_SYMTAB.",
@@ -445,18 +447,25 @@ findings = [
   "A bulk endpoint's max packet has to follow the negotiated speed -- 512 at high speed, 64 at full speed. The host silently rewrites a mismatch and the two sides then disagree, which looks like a device that enumerates but never sends.",
   "The gadget enumerating proves nothing about the console: the host binds ttyACM0 from the descriptors alone, while the device's own endpoint configuration and log pump can both have failed.",
   "A three-image set made the ABL behaviour observable: boot.img (the real thing), boot-probe.img (sleep 15; reset, proves bootcmd was reached) and boot-stub.img (300 bytes of assembly that paints the screen and resets, proves the ABL jumped).",
+  "The exec never started, and the init thread was not blocked: two 16 KiB stack snapshots taken 2 s apart differed in 94 words, its state was SRUN, and the live frame was load_init_program_at_path+0x5c -- the return address of its first bl _copyout -- with a fleh_synchronous/sleh_synchronous/arm_fast_fault frame nested above it. The saved state gave PC 0xfffffff0074064fc (strb w3, [x1], #1), FAR 0x1000 and ESR 0x9600004f: EC 0x25 (same-EL data abort), WnR 1, DFSC 0x0f, a level-3 PERMISSION fault, not the translation fault it was first read as.",
+  "The PTE was not the problem: walking initproc's tables from vm_map->pmap->ttep resolved 0x1000 to an AP_RWRW, AF=1 level-3 descriptor. PAN was: the whole kernel contains no msr pan instruction, and common_start writes SCTLR_EL1 as the constant 0x3454593d whose SPAN bit (23) is clear, so a PSTATE.PAN inherited from the bootloader stays set and every EL1 store to a user page faults.",
+  "The retry is not an error path: arm_fast_fault returns KERN_SUCCESS when the PTE is writable, so the same store re-executes for ever and copyio_recover_table never runs. That is why the board printed nothing, never panicked and stayed responsive on the USB thread.",
 ]
 completion = [
   "Any boot failure can be attributed to a phase from the panel alone, without a serial port.",
 ]
 limits = [
   "The console pane holds seven lines; anything that prints more scrolls away, which is why drivers must pin their conclusions on the stage line.",
-  "The USB console is not finished: ttyACM0 appears and the endpoint commands succeed, but no bytes reach the host yet.",
+  "M reads kernel virtual addresses only and refuses a range whose ends are not backed, so a kernel stack dump is bounded by the stack itself; the host must ask twice (two windows) rather than dump a whole 16 KiB stack in one command.",
+  "Reading a running thread's stack is a sample, not a trace: the few frames nearest the current stack pointer are live, everything above them can be a leftover of an earlier call.",
 ]
 next_action = [
-  "Instrument the log pump itself -- whether a transfer was submitted, and whether its completion arrives -- instead of inferring it from the endpoint status.",
+  "Verify the PAN fix on hardware: the log should gain exec load_machfile enter, then either a target pid= line or an exit pid= line with a reason namespace and code.",
+  "If init dies immediately, read the mirrored exit line instead of the panel: zzz-init-no-panic.patch keeps proc_should_trigger_panic() from stopping the only thread that drains the ring.",
 ]
 evidence = [
   { kind = "device", reference = "docs/bring-up.md", result = "Panel dumps at four stages of bring-up, including the sampled PCs and the vfs_mountroot retry history.", command = "fastboot flash boot uboot-rmx1971-boot.img && fastboot reboot", revision = "06d0e0e31133c9e226e3b507a3fced7b7dbb6512" },
   { kind = "device", reference = "https://github.com/AppleCampus/UniXNU-rmx1971/actions/runs/47467831856", result = "A Linux host reports the gadget as a high-speed CDC-ACM device and binds /dev/ttyACM0; the panel shows the endpoint commands completing (ep=0 st=0).", command = "fastboot flash vm-system rmx1971-payload-usb-acm-hs.img && fastboot reboot", revision = "3dda56482192c3026273be0e8f467d995effafb1" },
+  { kind = "device", reference = "https://github.com/AppleCampus/UniXNU-rmx1971/actions/runs/47532662533", result = "Boot stops after '# load_init_program enter'; K returns the init thread and its stack, and the host reads the live frames, the saved PC/FAR/ESR and the page-table entry for 0x1000 from the running device.", command = "printf 'K\n' > /dev/ttyACM0 (host side, router at 192.168.10.1)", revision = "8db1131221d9173d2d1e8b52a3eabdffe0b9b963" },
+  { kind = "device", reference = "https://github.com/AppleCampus/UniXNU-rmx1971/actions/runs/47539926378", result = "Kernel built with zzz-pan.patch (SPAN set, PAN cleared in common_start) and zzz-init-no-panic.patch; device verification is the next flash.", command = "python mk_full.py 47539926378 pan", revision = "324d0991a64a75ff96ff183c1a2a261702673eef" },
 ]
