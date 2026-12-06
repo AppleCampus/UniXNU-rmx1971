@@ -34,3 +34,8 @@ zzz-sweet-usb.patch
 # every thread -- including the one draining the USB console -- exactly when the
 # exit reason we want is known. Print it and carry on instead.
 zzz-init-no-panic.patch
+# PAN: the bootloader leaves PSTATE.PAN set and this build has no PAN support, so
+# every copyout/copyin of a user page faults (ESR 0x9600004f) and the init exec's
+# first copyout retries for ever. Emit the msr pan pair the macro would emit, in the
+# copyio helpers only -- the entry sequence stays untouched for the probe patcher.
+zzz-pan-copyio.patch
