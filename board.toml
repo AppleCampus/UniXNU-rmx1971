@@ -137,6 +137,12 @@ kernel_args = [
   "armcpu-timer-intid=19",
   "sheng-pmgr=2",
   "amfi_get_out_of_my_way=1",
+  # The kernel is XNU_TARGET_OS_OSX while the userland is iPadOS, so an iOS-platform
+  # binary is refused by process_signature() with OS_REASON_EXEC / WRONG_PLATFORM
+  # unless it carries com.apple.private.security.no-sandbox; init is exec'd with no
+  # spawn attributes, so this tunable (kern_exec.c) is the only way through. The two
+  # cs_* switches are deliberately NOT set: with them the boot froze at the AMFI kext.
+  "unentitled_ios_sim_launch=1",
   # Root on the internal UFS. rd=ufsroot0 is what makes IOFindBSDRoot call the board's
   # driver instead of waiting for an IOMedia to appear; ufsroot= names the GPT partition
   # it should expose (userdata, LUN0 entry 14 at LBA 0x198900 on this unit).
