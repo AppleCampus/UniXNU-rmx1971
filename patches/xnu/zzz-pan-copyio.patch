@@ -1,0 +1,28 @@
+diff --git a/osfmk/arm64/copyio.c b/osfmk/arm64/copyio.c
+--- a/osfmk/arm64/copyio.c
++++ b/osfmk/arm64/copyio.c
+@@ -93,6 +93,15 @@
+ #if __ARM_PAN_AVAILABLE__
+ 	assert(__builtin_arm_rsr("pan") != 0);
+ 	__builtin_arm_wsr("pan", 0);
++#else
++	/* RMX1971: this kernel is built without __ARM_PAN_AVAILABLE__, so this
++	 * pair compiles to nothing -- but the bootloader hands the kernel a
++	 * PSTATE.PAN that is already set, and SCTLR_EL1.SPAN is clear. Every
++	 * user access from EL1 therefore faults, and the first one is the init
++	 * exec's copyout of its argument page: arm_fast_fault sees a writable
++	 * PTE, returns success, and the store retries for ever. Emit here what
++	 * the macro above would have emitted. */
++	__asm__ __volatile__(".inst 0xd500409f" ::: "memory");	/* msr pan, #0 */
+ #endif  /* __ARM_PAN_AVAILABLE__ */
+ 
+ }
+@@ -102,6 +111,8 @@
+ {
+ #if __ARM_PAN_AVAILABLE__
+ 	__builtin_arm_wsr("pan", 1);
++#else
++	__asm__ __volatile__(".inst 0xd500419f" ::: "memory");	/* msr pan, #1 */
+ #endif  /* __ARM_PAN_AVAILABLE__ */
+ 
+ }
