@@ -30,11 +30,6 @@ zzz-sweet-keys.patch
 # console ring it drains. Until this exists the only output is the panel, and
 # nothing the kernel prints after userland starts ever reaches it.
 zzz-sweet-usb.patch
-# PAN: the bootloader hands the kernel PSTATE.PAN=1 and this build never touches
-# PAN, so the first EL1 access to a user page (the init exec's copyout) takes a
-# level-3 permission fault that arm_fast_fault answers with success -> a retry
-# loop. Set SCTLR_EL1.SPAN and clear PAN at kernel entry, on every CPU.
-zzz-pan.patch
 # Init death: proc_should_trigger_panic() panics for initproc, and a panic stops
 # every thread -- including the one draining the USB console -- exactly when the
 # exit reason we want is known. Print it and carry on instead.
