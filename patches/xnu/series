@@ -39,3 +39,8 @@ zzz-init-no-panic.patch
 # first copyout retries for ever. Emit the msr pan pair the macro would emit, in the
 # copyio helpers only -- the entry sequence stays untouched for the probe patcher.
 zzz-pan-copyio.patch
+
+# Diagnostics: record every MAC label_update_execve policy return, the
+# trust-cache loader branch, and each load_init_program attempt errno on the
+# boot-progress console (printf does not reach the USB ring).
+zzz-mac-diag.patch
