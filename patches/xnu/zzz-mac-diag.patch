@@ -1,0 +1,144 @@
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -88,6 +88,7 @@
+ #include <miscfs/devfs/fdesc.h>
+ 
+ #include <security/mac_internal.h>
++#include <kern/boot_progress.h>
+ 
+ /* convert {R,W,X}_OK values to V{READ,WRITE,EXEC} */
+ #define ACCESS_MODE_TO_VNODE_MASK(m)    (m << 6)
+@@ -845,9 +846,16 @@
+ 			size_t spawnattrlen = 0;
+ 			void *spawnattr = exec_spawnattr_getmacpolicyinfo(macextensions, mpc->mpc_name, &spawnattrlen);
+ 
+-			error = mac_error_select(hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
+-			    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint),
+-			    error);
++			int mac_ret = hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
++			    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint);
++			if (mac_ret != 0) {
++				char mac_diag[160];
++				snprintf(mac_diag, sizeof(mac_diag),
++				    "mac policy %s label_update_execve ret=%d",
++				    mpc->mpc_name, mac_ret);
++				boot_progress_stage(mac_diag);
++			}
++			error = mac_error_select(mac_ret, error);
+ 		}
+ 		if (mac_policy_list_conditional_busy() != 0) {
+ 			for (; i <= mac_policy_list.maxindex; i++) {
+@@ -864,12 +872,25 @@
+ 				size_t spawnattrlen = 0;
+ 				void *spawnattr = exec_spawnattr_getmacpolicyinfo(macextensions, mpc->mpc_name, &spawnattrlen);
+ 
+-				error = mac_error_select(hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
+-				    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint),
+-				    error);
++				int mac_ret = hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
++				    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint);
++				if (mac_ret != 0) {
++					char mac_diag[160];
++					snprintf(mac_diag, sizeof(mac_diag),
++					    "mac policy %s label_update_execve ret=%d",
++					    mpc->mpc_name, mac_ret);
++					boot_progress_stage(mac_diag);
++				}
++				error = mac_error_select(mac_ret, error);
+ 			}
+ 			mac_policy_list_unbusy();
+ 		}
++	}
++	if (error != 0) {
++		char mac_diag[96];
++		snprintf(mac_diag, sizeof(mac_diag),
++		    "mac label_update_execve merged error=%d", error);
++		boot_progress_stage(mac_diag);
+ 	}
+ 	*labelupdateerror = error;
+ 	VFS_KERNEL_DEBUG_END1(27, vp);
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -39,6 +39,7 @@
+ #include <sys/proc.h>
+ #include <sys/codesign.h>
+ #include <sys/trust_caches.h>
++#include <kern/boot_progress.h>
+ #include <IOKit/IOBSD.h>
+ #include <img4/firmware.h>
+ #include <TrustCache/API.h>
+@@ -994,27 +995,41 @@
+ 	unsigned int tc_dt_prop_length = 0;
+ 	size_t tc_segment_length = 0;
+ 
++	char tc_diag[160];
++
+ 	/* Mark this function as having been called */
+ 	trust_cache_static_init = true;
++	snprintf(tc_diag, sizeof(tc_diag),
++	    "trustcache: enter rt=%lx amfi_ver=%u",
++	    (unsigned long)trust_cache_rt,
++	    (amfi != NULL) ? amfi->TrustCache.version : 0xffffffffu);
++	boot_progress_stage(tc_diag);
+ 
+ 	/* Nothing to do when the runtime isn't set */
+ 	if (trust_cache_rt == NULL) {
++		boot_progress_stage("trustcache: skipped rt NULL");
+ 		return;
+ 	}
+ 
+ 	if (amfi->TrustCache.version < 1) {
+ 		/* AMFI change hasn't landed in the build */
+ 		printf("unable to load static trust cache: interface not supported\n");
++		boot_progress_stage("trustcache: amfi interface < v1");
+ 		return;
+ 	}
+ 
+ 	int err = SecureDTLookupEntry(NULL, "chosen/memory-map", &memory_map);
+ 	if (err != kSuccess) {
+ 		printf("unable to find chosen/memory-map in the device tree: %d\n", err);
++		snprintf(tc_diag, sizeof(tc_diag), "trustcache: chosen/memory-map err=%d", err);
++		boot_progress_stage(tc_diag);
+ 		return;
+ 	}
+ 
+ 	err = SecureDTGetProperty(memory_map, "TrustCache", (const void **)&tc_range, &tc_dt_prop_length);
++	snprintf(tc_diag, sizeof(tc_diag), "trustcache: TrustCache prop err=%d plen=%u",
++	    err, tc_dt_prop_length);
++	boot_progress_stage(tc_diag);
+ 	if (err == kSuccess) {
+ 		if (tc_dt_prop_length != sizeof(DTTrustCacheRange)) {
+ 			panic("unexpected size for TrustCache property: %u != %zu",
+@@ -1033,6 +1048,7 @@
+ 		}
+ 
+ 		printf("no external trust caches found (segment length is zero)\n");
++		boot_progress_stage("trustcache: segment len 0, none loaded");
+ 		return;
+ 	} else if (tc_offsets->num_caches == 0) {
+ 		panic("trust cache segment isn't zero but no trust caches available: %lu",
+@@ -1053,6 +1069,9 @@
+ 	const uintptr_t tc_region_end = (uintptr_t)tc_offsets + tc_segment_length;
+ 
+ 	printf("attempting to load %u external trust cache modules\n", tc_offsets->num_caches);
++	snprintf(tc_diag, sizeof(tc_diag), "trustcache: num_caches=%u seg_len=%lu",
++	    tc_offsets->num_caches, (unsigned long)tc_segment_length);
++	boot_progress_stage(tc_diag);
+ 
+ 	for (uint32_t i = 0; i < tc_offsets->num_caches; i++) {
+ 		TCReturn_t tc_ret = (TCReturn_t){.error = kTCReturnError};
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7187,6 +7187,12 @@
+ 	for (i = 0; i < sizeof(init_programs) / sizeof(init_programs[0]); i++) {
+ 		printf("load_init_program: attempting to load %s\n", init_programs[i]);
+ 		error = load_init_program_at_path(p, (user_addr_t)scratch_addr, init_programs[i]);
++		{
++			char init_diag[128];
++			snprintf(init_diag, sizeof(init_diag),
++			    "init attempt %s errno=%d", init_programs[i], error);
++			boot_progress_stage(init_diag);
++		}
+ 		if (!error) {
+ 			return;
+ 		} else if (error != ENOENT) {
