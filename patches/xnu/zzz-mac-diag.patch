@@ -129,10 +129,11 @@
  		TCReturn_t tc_ret = (TCReturn_t){.error = kTCReturnError};
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7187,6 +7187,12 @@
+@@ -7445,7 +7445,13 @@
+ 	error = ENOENT;
  	for (i = 0; i < sizeof(init_programs) / sizeof(init_programs[0]); i++) {
  		printf("load_init_program: attempting to load %s\n", init_programs[i]);
- 		error = load_init_program_at_path(p, (user_addr_t)scratch_addr, init_programs[i]);
+ 		error = load_init_program_at_path(p, (user_addr_t)scratch_addr, init_programs[i], init_envp);
 +		{
 +			char init_diag[128];
 +			snprintf(init_diag, sizeof(init_diag),
